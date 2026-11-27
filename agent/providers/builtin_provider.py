@@ -1,6 +1,7 @@
 """内置能力：平台自带、与具体业务系统无关的工具——空间分组、画布展示、视图编排、结果查看与统计。"""
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -121,6 +122,15 @@ _SPECS: list[ToolSpec] = [
 ]
 
 BUILTIN_TOOLS = frozenset(s.name for s in _SPECS)
+
+
+def _group_keys(value: Any) -> list[Any]:
+    """一行在分组里算到哪些类别：多值字段（如技能列表）按元素分别计入，与视图图表的分组一致（VIEW_SPEC V4.3）；
+    空列表算作空值；嵌套的对象转成文本，保证能当字典的键。"""
+    items = value if isinstance(value, list) else [value]
+    if not items:
+        return [None]
+    return [v if v is None or isinstance(v, (str, int, float, bool)) else json.dumps(v, ensure_ascii=False, default=str) for v in items]
 
 
 def _platform_labels(system: str | None = None) -> dict[str, dict[str, Any]]:
@@ -295,7 +305,8 @@ class BuiltinProvider:
 
         buckets: dict[Any, list[dict[str, Any]]] = defaultdict(list)
         for r in rows:
-            buckets[r.get(group_by)].append(r)
+            for key in _group_keys(r.get(group_by)):
+                buckets[key].append(r)
         counts = Counter({k: len(v) for k, v in buckets.items()})
         groups = []
         for key, cnt in counts.most_common():

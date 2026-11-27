@@ -78,6 +78,22 @@ def test_result_refs_and_grouping(settings, transport):
     run(body())
 
 
+def test_stats_on_list_valued_field(settings, transport):
+    """按多值字段（技能列表）分组统计：按元素分别计入，而不是报内部错误。"""
+
+    async def body():
+        p = await _platform(settings, transport)
+        ctx = CallContext(user="local", session_id="s1")
+        roster = await p.gateway.call(ctx, "tms__search_shift_drivers", {"region": "east-china", "date": "2026-10-28", "shift": "early"})
+        stats = await p.gateway.call(ctx, "results__stats", {"result_id": roster["result_id"], "group_by": "skills"})
+        assert stats["ok"] and "按 skills" in stats["summary"]
+        groups = {g["key"]: g["count"] for g in stats["data"]["groups"]}
+        assert set(groups) == {"冷链", "危化品", "大件", "城配", "夜间配送"} and sum(groups.values()) > roster["total"]
+        await p.http.aclose()
+
+    run(body())
+
+
 def test_errors_are_correctable(settings, transport):
     async def body():
         p = await _platform(settings, transport)
