@@ -1,14 +1,18 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { GroupStat, Row } from '../api';
 import { formatCell } from '../format';
+import { useElementWidth } from '../hooks';
+import { DATA_COLORS, DATA_OTHER } from '../theme';
 
-/** 与车队地图台相同的分类色板和排序规则，同一个结果在两边颜色一致。 */
-export const PALETTE = ['#2a6fdb', '#e8710a', '#1f9d55', '#d63a3a', '#8a4fd6', '#8c5a3c', '#d6489c', '#139bb3', '#a3a31a', '#5f6b78'];
-const NEUTRAL = '#5f6b78';
+const NEUTRAL = DATA_OTHER;
 
+/**
+ * 类别 → 颜色：类别名排序后依次取色板里的颜色（与车队地图台页面同一套色板、同一个排序规则，同一个结果在两边颜色一致）。
+ * 返回的是 CSS 变量，浅色 / 深色主题下自动取各自的一档。
+ */
 export function colorMap(values: unknown[]): Map<string, string> {
   const uniq = [...new Set(values.map((v) => String(v)))].sort((a, b) => (+a && +b ? +a - +b : a.localeCompare(b, 'zh')));
-  return new Map(uniq.map((v, i) => [v, PALETTE[i % PALETTE.length]]));
+  return new Map(uniq.map((v, i) => [v, DATA_COLORS[i % DATA_COLORS.length]]));
 }
 
 export interface MapPoint {
@@ -61,6 +65,8 @@ interface PointMapProps {
  */
 export function PointMap({ points, colorBy, groups, idField = 'driver_id', label }: PointMapProps) {
   const [focus, setFocus] = useState<string | null>(null);
+  const ref = useRef<HTMLElement>(null);
+  const width = useElementWidth(ref);
 
   const geo = useMemo(() => {
     if (!points.length) return null;
@@ -100,11 +106,12 @@ export function PointMap({ points, colorBy, groups, idField = 'driver_id', label
   }, [points, colorBy]);
 
   if (!geo) return null;
-  const r = geo.w / 140;
+  // 点的半径按图宽的 1/140，但在屏幕上不小于 4px：图放在半行宽的组件里时点不会小到看不清、点不中
+  const r = Math.max(geo.w / 140, width ? (4 * geo.w) / width : 0);
   const showGroups = Boolean(groups?.length) && colorBy === 'group';
 
   return (
-    <figure className="bt-pointmap" aria-label={label || '点位预览'}>
+    <figure ref={ref} className="bt-pointmap" aria-label={label || '点位预览'}>
       <svg viewBox={`${geo.x0} ${geo.y0} ${geo.w} ${geo.h}`} role="img" aria-label={`${points.length} 个点位`}>
         {points.map((p, i) => {
           const value = colorBy ? String(p.props[colorBy] ?? '') : '';

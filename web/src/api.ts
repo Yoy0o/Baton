@@ -155,6 +155,88 @@ export interface ResultFull {
   rows: Row[];
 }
 
+// ------------------------------------------------------------------ Agent 编排的视图（docs/VIEW_SPEC.md）
+// view 事件里的组件 = 规范字段（Agent 给的）+ data（平台算的）。渲染器只读这些类型，不认识的组件类型显示占位说明。
+
+export interface ViewCondition {
+  field: string;
+  op: string;
+  value: unknown;
+}
+
+interface BlockBase {
+  title?: string;
+  width?: 'full' | 'half' | 'third';
+}
+
+export interface TextBlock extends BlockBase {
+  type: 'text';
+  content: string;
+}
+
+export interface StatBlock extends BlockBase {
+  type: 'stat';
+  items: { label: string; result_id: string; op: string; field?: string }[];
+  data: { items: { value: number | null; unit?: string }[] };
+}
+
+export interface ChartPoint {
+  label: string;
+  value: number | null;
+}
+
+export interface ChartBlock extends BlockBase {
+  type: 'chart';
+  kind: 'bar' | 'line' | 'share';
+  result_id: string;
+  group_by: string;
+  data: { series: ChartPoint[]; group_label: string; value_label: string; unit?: string; omitted?: number; rows: number };
+}
+
+export interface TableBlock extends BlockBase {
+  type: 'table';
+  result_id: string;
+  where?: ViewCondition[];
+  sort_by?: string;
+  descending?: boolean;
+  limit?: number;
+  data: { columns: { field: string; label: string; unit?: string }[]; rows: number; matched: number };
+}
+
+export interface MapBlock extends BlockBase {
+  type: 'map';
+  result_id: string;
+  color_by?: string;
+  where?: ViewCondition[];
+  data: { points: number; color_label?: string };
+}
+
+/** 目录之外的类型：旧版工作台打开新版规范的事件时会遇到。 */
+export interface UnknownBlock extends BlockBase {
+  type: string;
+  [key: string]: unknown;
+}
+
+export type ViewBlock = TextBlock | StatBlock | ChartBlock | TableBlock | MapBlock;
+
+export interface ViewAction {
+  label: string;
+  prompt: string;
+}
+
+export interface RowsQuery {
+  where?: ViewCondition[];
+  sort_by?: string;
+  descending?: boolean;
+  limit?: number;
+}
+
+export interface RowsPage {
+  rows: Row[];
+  total: number;
+  matched: number;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(path, {
     ...init,
@@ -191,6 +273,15 @@ export const api = {
       `/api/audit?limit=200${conversationId ? `&conversation_id=${encodeURIComponent(conversationId)}` : ''}`,
     ).then((r) => r.entries),
   result: (id: string) => request<ResultFull>(`/api/results/${encodeURIComponent(id)}`),
+  /** 按筛选、排序、行数上限读一个结果的行：视图里的表格和点位图用（筛选在服务端做，与平台算指标时同一套语义）。 */
+  resultRows: (id: string, q: RowsQuery = {}) => {
+    const params = new URLSearchParams({ format: 'rows' });
+    if (q.where?.length) params.set('where', JSON.stringify(q.where));
+    if (q.sort_by) params.set('sort_by', q.sort_by);
+    if (q.descending) params.set('descending', 'true');
+    if (q.limit) params.set('limit', String(q.limit));
+    return request<RowsPage>(`/api/results/${encodeURIComponent(id)}?${params}`);
+  },
   uiAction: (clientId: string, conversationId: string | null, tool: string, args: Row) =>
     request<{ ok: boolean; summary?: string; message?: string; fix_hint?: string }>('/api/ui-actions', {
       method: 'POST',

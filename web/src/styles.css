@@ -1595,6 +1595,516 @@ pre {
   outline-offset: 1px;
 }
 
+/* ------------------------------------------------------------------ 视图
+   Agent 按视图规范（docs/VIEW_SPEC.md）编排的展示。规范只给内容和结构，间距、字号、颜色都在这里定。 */
+
+.bt-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 16px 32px;
+  container-type: inline-size;
+}
+
+.bt-view-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 6 列栅格：full 占 6 列、half 占 3 列、third 占 2 列；工作区窄时逐步并成一列（V2.2） */
+.bt-view-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.bt-vblock {
+  grid-column: span 6;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--bt-border);
+  border-radius: 10px;
+  background: var(--bt-bg-container);
+}
+
+.bt-vblock.is-half {
+  grid-column: span 3;
+}
+
+.bt-vblock.is-third {
+  grid-column: span 2;
+}
+
+@container (max-width: 860px) {
+  .bt-vblock.is-third {
+    grid-column: span 3;
+  }
+}
+
+@container (max-width: 600px) {
+  .bt-vblock.is-half,
+  .bt-vblock.is-third {
+    grid-column: span 6;
+  }
+}
+
+/* 说明文字不套卡片：它是把各组件串起来的话，不是一块数据 */
+.bt-vblock.is-text {
+  padding: 2px;
+  border: 0;
+  background: none;
+}
+
+.bt-vblock-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+}
+
+.bt-vblock-head h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bt-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 数据来源：能点开原始结果，但不抢组件本身的注意力 */
+.bt-vblock-head .bt-result-chip {
+  margin: 0;
+  padding: 0 5px;
+  font-size: 11px;
+  color: var(--bt-text-3);
+  background: none;
+  box-shadow: none;
+}
+
+.bt-vblock-head .bt-result-chip:hover {
+  color: var(--bt-primary);
+  box-shadow: none;
+}
+
+.bt-vblock-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.bt-vblock-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--bt-text-3);
+}
+
+.bt-vblock-empty {
+  margin: 0;
+  padding: 18px 0;
+  font-size: 13px;
+  text-align: center;
+  color: var(--bt-text-3);
+}
+
+.bt-vblock-missing {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--bt-text-2);
+}
+
+.bt-vblock-missing p {
+  margin: 0;
+}
+
+/* 指标卡：数字用默认的比例数字（等宽数字在大字号下显得松散），只有标签和单位用次要色 */
+.bt-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 14px 20px;
+  margin: 0;
+}
+
+.bt-stat {
+  min-width: 0;
+}
+
+.bt-stat dt {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--bt-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-stat dd {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 2px 0 0;
+}
+
+.bt-stat dd b {
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--bt-text);
+}
+
+.bt-stat dd span {
+  font-size: 12px;
+  color: var(--bt-text-3);
+}
+
+/* 图表读数：数值在前、加粗，类别在后。用在悬停提示里（深底）和折线的读数框里（浅底），颜色跟随所在容器 */
+.bt-chart-tip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bt-chart-tip b {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.bt-chart-tip em {
+  font-style: normal;
+  opacity: 0.85;
+}
+
+.bt-chart-tip span {
+  opacity: 0.72;
+}
+
+/* 条形：细条、数据一端圆角、基线一端直角；一个系列一种颜色，“其他”用中性灰 */
+.bt-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bt-bar-row {
+  display: grid;
+  grid-template-columns: min(var(--label-w), 42%) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+  min-height: 22px;
+  border-radius: 4px;
+  outline: none;
+}
+
+.bt-bar-row:focus-visible {
+  outline: 2px solid var(--bt-primary);
+  outline-offset: 2px;
+}
+
+.bt-bar-label {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--bt-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-bar-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* 给末端的数值留 64px，条再长也不会把数值挤出去 */
+.bt-bar {
+  flex: none;
+  width: calc((100% - 64px) * var(--r));
+  height: 14px;
+  border-radius: 0 4px 4px 0;
+  background: var(--bt-primary);
+  transition: filter 0.12s;
+}
+
+.bt-bar.is-pos {
+  min-width: 2px;
+}
+
+.bt-bar.is-other {
+  background: var(--bt-data-other);
+}
+
+.bt-bar-row:hover .bt-bar,
+.bt-bar-row:focus-visible .bt-bar {
+  filter: brightness(1.14);
+}
+
+.bt-bar-value {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--bt-text);
+  white-space: nowrap;
+}
+
+/* 折线：2px 线、带底色描边的点、发丝网格线（实线，不用虚线） */
+.bt-line {
+  position: relative;
+  border-radius: 6px;
+  outline: none;
+}
+
+.bt-line:focus-visible {
+  outline: 2px solid var(--bt-primary);
+  outline-offset: 2px;
+}
+
+.bt-line svg {
+  display: block;
+  touch-action: pan-y;
+}
+
+.bt-grid {
+  stroke: var(--bt-grid);
+  stroke-width: 1;
+}
+
+.bt-axis,
+.bt-crosshair {
+  stroke: var(--bt-axis);
+  stroke-width: 1;
+}
+
+.bt-tick {
+  font-family: var(--bt-font);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--bt-text-3);
+}
+
+.bt-line-path {
+  fill: none;
+  stroke: var(--bt-primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bt-line-dot {
+  fill: var(--bt-primary);
+  stroke: var(--bt-bg-container);
+  stroke-width: 2;
+}
+
+.bt-line-readout {
+  position: absolute;
+  z-index: 1;
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--bt-text);
+  background: var(--bt-bg-container);
+  box-shadow:
+    0 2px 10px rgb(0 0 0 / 16%),
+    0 0 0 1px var(--bt-border);
+  transform: translate(10px, -100%);
+  pointer-events: none;
+}
+
+.bt-line-readout.is-left {
+  transform: translate(calc(-100% - 10px), -100%);
+}
+
+/* 占比：一整条分成几段，段与段之间留 2px 底色，不描边；放得下的段写上占比（白字），名称和数值在图例里 */
+.bt-share {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bt-share-bar {
+  display: flex;
+  gap: 2px;
+  height: 28px;
+}
+
+.bt-share-part {
+  flex: 1 1 0;
+  min-width: 3px;
+  display: flex;
+  align-items: center;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  background: var(--c);
+  white-space: nowrap;
+  outline: none;
+  transition: filter 0.12s;
+}
+
+.bt-share-part.has-label {
+  padding-left: 7px;
+}
+
+.bt-share-part:hover,
+.bt-share-part:focus-visible {
+  filter: brightness(1.12);
+}
+
+.bt-share-part:focus-visible {
+  outline: 2px solid var(--bt-primary);
+  outline-offset: 2px;
+}
+
+.bt-share-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bt-share-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--bt-text-2);
+}
+
+.bt-share-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--c);
+}
+
+.bt-share-legend b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--bt-text);
+}
+
+/* 图表的表格视图 */
+.bt-series-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.bt-series-table th,
+.bt-series-table td {
+  padding: 5px 0 5px 12px;
+  border-bottom: 1px solid var(--bt-border);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.bt-series-table th {
+  font-weight: 600;
+  color: var(--bt-text-3);
+}
+
+.bt-series-table td {
+  color: var(--bt-text);
+}
+
+.bt-series-table th:first-child,
+.bt-series-table td:first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+/* 追问按钮 */
+.bt-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.bt-view-actions > span {
+  font-size: 12px;
+  color: var(--bt-text-3);
+}
+
+/* 对话里的视图卡片 */
+.bt-view-card {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 440px;
+  padding: 9px 12px;
+  border: 1px solid var(--bt-border);
+  border-radius: 10px;
+  background: var(--bt-bg-container);
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.bt-view-card:hover {
+  border-color: var(--bt-primary);
+}
+
+.bt-view-card:focus-visible {
+  outline: 2px solid var(--bt-primary);
+  outline-offset: 1px;
+}
+
+.bt-view-card-icon {
+  font-size: 18px;
+  color: var(--bt-primary);
+}
+
+.bt-view-card-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.bt-view-card-text b {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bt-view-card-text em {
+  font-size: 12px;
+  font-style: normal;
+  color: var(--bt-text-3);
+}
+
+.bt-view-card-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--bt-primary);
+}
+
 /* 工具目录 */
 
 .bt-tools,

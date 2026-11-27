@@ -16,6 +16,8 @@ export interface WorkbenchContextValue {
   running: boolean;
   feedback: Record<string, FeedbackValue>;
   openResult: (args: OpenResultArgs) => void;
+  /** 在工作区“视图”页签打开某个视图 */
+  openView: (viewId: string) => void;
   send: (text: string) => void;
   regenerate: () => void;
   decide: (confirmId: string, approved: boolean) => void;

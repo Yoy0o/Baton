@@ -16,6 +16,7 @@ import { KIND_LABEL, RISK_LABEL, formatCell, formatDuration } from '../format';
 import type { Run, StepStatus, ToolStep } from '../store';
 import { Markdown } from './Markdown';
 import { LinkedText, ResultChip } from './ResultChip';
+import { ViewLink } from './ViewChip';
 
 const STATUS_ICON: Record<StepStatus, React.ReactNode> = {
   running: <LoadingOutlined />,
@@ -144,6 +145,7 @@ function describe(step: ToolStep): React.ReactNode {
             <LinkedText text={step.summary || ''} />
           </span>
           {step.resultId && !step.summary?.includes(step.resultId) && <ResultChip id={step.resultId} type={step.resultType} />}
+          {step.viewId && <ViewLink viewId={step.viewId} />}
         </span>
       );
   }

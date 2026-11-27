@@ -2,6 +2,8 @@
 
 Baton 的目标是把设计文档 v0.1 的主干跑通：**Agent 只做编排，所有系统能力经能力网关统一成工具**；系统后端零改动接入，界面能力用一个 SDK 暴露，写操作必须预览并由用户确认。v0.2 在 v0.1 的基础上重做了工作台，并补齐常规 Agent 工作台需要的对话保存、流式输出、停止、重新生成、断线恢复。v0.3 把编排改为场景剧本驱动，并加固了确认通道、写入一致性、模型调用和数据留存。接下来的方向见 [ROADMAP](ROADMAP.md)。
 
+v0.3 之后（未发布）新增：Agent 按固定的视图规范编排工作台展示（3.9）。
+
 下面按“组件 → 一次请求 → 关键机制 → 工作台 → 配置 → 与设计文档的对应”说明。
 
 ## 1. 组件
@@ -9,11 +11,11 @@ Baton 的目标是把设计文档 v0.1 的主干跑通：**Agent 只做编排，
 ```
 浏览器
 ├─ 工作台 web/（React + Ant Design X，构建后由 Agent 服务在 /workbench/ 提供）
-│    对话列表 · 对话（执行过程 · 确认卡片 · 答复）· 工作区（系统页面 · 结果 · 工具 · 审计）
+│    对话列表 · 对话（执行过程 · 确认卡片 · 答复）· 工作区（系统页面 · 视图 · 结果 · 工具 · 审计）
 │    └─ iframe：车队地图页面（systems/fleet/static/map.html）+ agent-bridge.js
 │                      │ WebSocket /ws/bridge?system&client（注册界面工具、执行调用、上报界面状态）
 │ WebSocket /ws/workbench?client（用户消息、停止、重新生成、确认决定 ↔ 运行事件）
-│ REST /api/*（配置、对话、结果、工具目录、审计、反馈、场景识别调试与识别记录、用户直接调用界面工具）
+│ REST /api/*（配置、对话、结果及行查询、视图规范、工具目录、审计、反馈、场景识别调试与识别记录、用户直接调用界面工具）
 ▼
 Agent 服务（agent/，FastAPI，端口 8000）
 ├─ 运行时 runtime.py        编排循环、停止 / 重新生成、确认等待、事件推送
@@ -25,8 +27,9 @@ Agent 服务（agent/，FastAPI，端口 8000）
 ├─ 能力网关 gateway.py       工具目录 · 参数校验 · 风险策略 · confirm_token · 审计
 │   ├─ API 适配   providers/openapi_provider.py   OpenAPI + 接入清单 → 工具 → HTTP 调用
 │   ├─ 前端桥接   providers/bridge_provider.py    页面注册的界面工具 → WebSocket 调用
-│   └─ 内置能力   providers/builtin_provider.py   分组 · 画布展示 · 结果查看与统计
-├─ 结果仓库 results.py       result_id 句柄、类型识别、格式转换（data/results/）
+│   └─ 内置能力   providers/builtin_provider.py   分组 · 画布展示 · 视图编排 · 结果查看与统计
+├─ 视图规范 viewspec.py      Agent 编排界面的固定组件目录：校验、绑定结果并算数、生成 view 事件（docs/VIEW_SPEC.md）
+├─ 结果仓库 results.py       result_id 句柄、类型识别、格式转换、行筛选与聚合（data/results/）
 ├─ 审计 audit.py             data/audit.jsonl（启动时读回最近 500 条；按大小轮转，不删除）
 ├─ 识别记录 intent_log.py    data/intents.jsonl：每次运行识别成了哪个场景，或没识别到（补剧本的依据）
 └─ /mcp                      MCP 调试端点（tools/list、tools/call 子集）
@@ -39,13 +42,14 @@ Agent 服务（agent/，FastAPI，端口 8000）
 
 | 组件 | 职责 | 不做什么 |
 | --- | --- | --- |
-| 工作台 | 管理对话；展示每一步工具调用；弹确认卡片；内嵌系统页面；展示结果 | 不直接调用业务系统 |
+| 工作台 | 管理对话；展示每一步工具调用；弹确认卡片；内嵌系统页面；展示结果；按视图规范渲染 Agent 编排的视图 | 不直接调用业务系统；不执行模型生成的 HTML 或脚本 |
 | 运行时 | 识别意图、选工具、调模型、执行工具调用、把结果回填给模型、请求确认、推送事件 | 不处理具体系统的格式和鉴权；不写死任何场景 |
 | 场景剧本 | 声明常见任务的触发词、参数、步骤、答复模板；规则模式按它执行，模型模式作为提示，路由作为参考 | 不直接调用工具（经运行时 → 网关）；不放宽确认 |
 | 对话存储 | 保存模型历史（继续对话用）和工作台事件（重放用） | 不保存业务主数据 |
 | 能力网关 | 统一的工具入口；校验参数；按风险等级放行或要求确认；记审计 | 不做规划，不保存对话 |
 | 适配器 | 把一种能力来源变成工具：API、界面、内置 | 不决定何时调用 |
-| 结果仓库 | 保存工具产出的列表数据，按需转换格式 | 不保存业务主数据 |
+| 结果仓库 | 保存工具产出的列表数据，按需转换格式、筛选和聚合 | 不保存业务主数据 |
+| 视图规范 | 规定 Agent 编排展示时能用的组件和字段；把规范绑定到结果、算出数值 | 不规定样式（样式在工作台）；不接收模型手写的数据或数值 |
 | 业务系统 | 按原样提供 API 和页面 | 不感知 Agent（只多了桥接 SDK 那几十行） |
 
 两个标识要分清：
@@ -57,7 +61,7 @@ Agent 服务（agent/，FastAPI，端口 8000）
 
 1. 用户在新对话里输入；工作台通过 `/ws/workbench` 发送 `user_message`（不带 `conversation_id`）。服务端创建对话，回 `conversation_created`，工作台把地址改成 `#/c/<对话 ID>`。
 2. 运行时开始一次运行：先按场景剧本识别意图（只做规则匹配，不调用模型），这句话命中 dispatch 的 `regroup`，取出 `region=east-china`、`date=明天`、`groups=5`、`max_size=8`、`sync=true`；`run_started` 事件附带识别结果。再由网关给出本次可用工具：API 工具 + 本窗口已接入页面注册的界面工具 + 内置工具。工具总数超过 30 个时只加载相关系统：清单 `keywords` 命中的、识别出的意图引用的、上一轮用过的。
-3. 运行时组装系统提示词（规则、已打开的界面、界面状态、本对话结果列表、本轮任务识别——意图、参数、建议步骤，相关系统的 SKILL.md），流式调用模型；文字和思考过程以 `text_delta` / `reasoning_delta` 推给工作台。规则模式下“模型”是按 `regroup` 剧本逐步推进的 `RulePlanner`，下面的步骤完全相同。
+3. 运行时组装系统提示词（规则、已打开的界面、界面状态、本对话结果列表及其字段名、已编排的视图、本轮任务识别——意图、参数、建议步骤，相关系统的 SKILL.md），流式调用模型；文字和思考过程以 `text_delta` / `reasoning_delta` 推给工作台。规则模式下“模型”是按 `regroup` 剧本逐步推进的 `RulePlanner`，下面的步骤完全相同。
 4. 模型返回工具调用 `tms__search_shift_drivers` → 网关校验参数 → API 适配器按 OpenAPI 拼出 HTTP 请求 → 排班系统返回 38 条 → 网关存为结果 `res_A`，只把摘要、总数、字段和 5 条预览交给模型。
 5. `fleet__get_driver_positions(driver_ids="res_A")`：清单声明了 `accepts_result: {as: ids, field: driver_id}`，网关取出 `res_A` 的 `driver_id` 列，以逗号分隔传给车队系统 → `res_B`（带坐标，自动识别为 `feature_collection`）。
 6. `analytics__run_grouping(points="res_B", groups=5, max_size=8)`：内置分组 → `res_C`（`group_plan`）。
@@ -66,13 +70,15 @@ Agent 服务（agent/，FastAPI，端口 8000）
 9. `dispatch__apply_regroup(confirm_token)`：网关核对令牌（存在、未过期、属于本对话、工具匹配），通过运行时向工作台发 `confirm_request`（含变更清单）并等待。用户点“确认提交”后，网关**回放预览时保存的参数**调用提交接口，`Idempotency-Key` 为该令牌，`If-Match` 为预览时调度系统给出的分组版本（期间分组被别人改过则提交被拒，返回 `PREVIEW_STALE`）。
 10. 模型给出最终答复（`message`），运行结束（`run_finished`，规则模式附带追问建议）。每次工具调用都已写入审计日志；需要重放的事件已写入对话文件。
 
+另一条常见链路是“取数 → 编排视图”：用户说“做个挂车停留看板”，模型先调 `fleet__search_stops` 得到 `res_A`，再调 `canvas__compose`，参数是一份视图规范（指标卡、图表、点位图、表格，每个组件只写 `res_A` 和字段名）。网关校验后由平台从 `res_A` 算出指标和图表的数值，发出 `view` 事件，工作台在“视图”页签用固定的渲染器画出来；算出的数值同时回给模型，供答复引用。详见 3.9。
+
 ## 3. 关键机制
 
 ### 3.1 工具契约与返回信封（contracts.py）
 
 工具描述字段与 MCP 对齐：`name`、`title`、`description`、`inputSchema`、风险等级、来源。同一份目录可转换为 OpenAI 兼容的 `tools`（给模型）或 MCP 的 `tools/list`（给 MCP 客户端，风险与来源放在 `_meta` 的 `io.baton/risk`、`io.baton/kind`）。
 
-所有工具返回同一种信封，模型只看到精简版本（变更清单等只给界面的字段不进模型上下文）：
+所有工具返回同一种信封，模型只看到精简版本（变更清单等只给界面的字段不进模型上下文）；个别工具另带自己的字段，如 `canvas__compose` 的 `view_id`：
 
 ```json
 {"ok": true, "summary": "已获取 38 名司机的最新位置", "result_id": "res_75b2b5cf",
@@ -90,7 +96,8 @@ Agent 服务（agent/，FastAPI，端口 8000）
 
 - API 返回的列表自动识别：GeoJSON → `feature_collection`；含 `lng`/`lat` 的记录 → 转为点要素；其他列表 → `table`；小对象直接内联，大对象存为 `object`。
 - 参数通过清单 `accepts_result` 接收 `result_id`，网关负责转换（`ids` / `rows` / `geojson` / `group_plan`）。
-- 浏览器端（地图页面、工作台“结果”页签）通过 `GET /api/results/{id}?format=geojson|rows|full` 读取完整数据。
+- 浏览器端（地图页面、工作台“结果”页签）通过 `GET /api/results/{id}?format=geojson|rows|full` 读取完整数据。`format=rows` 可带 `where`（JSON 数组，条件格式同视图规范 V3.4）、`sort_by`、`descending`、`limit`，返回 `{rows, total, matched}`：视图里的表格和点位图按它读数据。
+- 行的筛选、排序、聚合、分组（`filter_rows`、`sort_rows`、`aggregate`、`group_aggregate`）只在 `results.py` 实现一份，编排视图时算指标和上面的行查询共用。
 - 结果默认保存 24 小时（内存 + `data/results/*.json`）。服务启动时读回未过期的结果，重启后结果引用和“本对话已有结果”照常可用；过期的结果从内存和磁盘清掉（启动时，以及之后写入新结果时顺带清理，最多每 10 分钟一次）。
 
 ### 3.3 写操作：预览 → 确认 → 提交（gateway.py）
@@ -140,9 +147,10 @@ Agent 服务（agent/，FastAPI，端口 8000）
 | `run_started` / `run_finished` / `run_error` | 一次运行的开始（附识别出的意图 `intent: {id, title, system, score}`，没识别到为 `null`）、结束（`completed` / `stopped` / `error` / `interrupted`，附追问建议；模型接口给了用量时附 `usage: {prompt_tokens, completion_tokens, total_tokens, llm_calls}`，为本次运行各轮之和）、失败 | 是 |
 | `text_delta` / `reasoning_delta` | 逐字输出的答复 / 思考过程 | 否（由 `thought`、`message` 保存最终文本） |
 | `thought` | 模型在调用工具前说的话及思考过程 | 是 |
-| `tool_call_started` / `tool_call_finished` | 每次工具调用：标题、所属系统及其标识色、类型、风险、参数、结果摘要、错误、耗时 | 是 |
+| `tool_call_started` / `tool_call_finished` | 每次工具调用：标题、所属系统及其标识色、类型、风险、参数、结果摘要、错误、耗时；`canvas__compose` 成功时另带 `view_id` | 是 |
 | `confirm_request` / `confirm_resolved` | 写操作确认卡片及其结果（确认、取消、超时、停止、中断） | 是 |
 | `render` | 在“结果”页签展示某个 `result_id` | 是 |
+| `view` | Agent 按视图规范编排（或更新）的一页视图：`view_id`、`spec_version`、`title`、`blocks`（每个组件 = 规范字段 + 平台算出的 `data`）、`actions`、`created_at`。同一个 `view_id` 以最后一份为准 | 是 |
 | `message` | 最终答复（停止时为已输出的部分，标记 `partial`） | 是 |
 | `run_removed` | 重新生成时撤掉的运行 | 否 |
 | `bridge_status` | 各系统页面的桥接连接状态 | 否 |
@@ -175,6 +183,29 @@ Agent 服务（agent/，FastAPI，端口 8000）
 
 把网关工具目录以 MCP JSON-RPC 暴露，实现 `initialize`、`tools/list`、`tools/call`，便于用 MCP 客户端检查工具定义和调用结果。该端点没有确认通道，写操作一律拒绝。
 
+### 3.9 Agent 编排界面：视图规范（viewspec.py、web/src/components/view/）
+
+Agent 除了决定调哪些系统，还可以按用户的要求决定结果怎么呈现——但只能在一份固定的规范里选（ADR-0014，规范全文见 [VIEW_SPEC](VIEW_SPEC.md)）：
+
+```
+模型 / 剧本 ──canvas__compose(视图规范)──▶ 网关（参数 schema 校验、审计）
+                                            └▶ 内置能力 ─▶ viewspec.parse      结构校验，报错带规则编号 V1.1…
+                                                        ─▶ viewspec.evaluate   按 result_id 取结果，筛选、聚合，算出指标和图表
+                                                        ─▶ ctx.emit(view)      事件落盘、推给工作台
+                                               ◀─ 信封：view_id + 各组件算出的数值（给模型在答复里引用）
+工作台 ──view 事件──▶ store.ts（同一个 reducer）──▶ “视图”页签：固定渲染器（指标卡 · 图表 · 表格 · 点位图 · 说明文字）
+                                                    表格 / 点位图 ──GET /api/results/{id}?format=rows&where=…──▶ 结果仓库
+```
+
+- **分工**：Agent 决定放什么、绑哪份数据、怎么排（每个组件占整行 / 半行 / 三分之一行）；长什么样由工作台决定。规范里没有颜色、字号、像素、HTML，渲染器只有一套，样式来自 `theme.ts` 和 `styles.css`。
+- **组件目录**（v1）：`text` 说明文字、`stat` 指标卡、`chart` 图表（按用途分为 `bar` 比较 / `line` 变化 / `share` 占比）、`table` 表格、`map` 点位图。给模型的参数 schema 是扁平的（不用 `oneOf` / `$ref`），各类型的必填项由 `viewspec.py` 的 pydantic 模型严格校验，未知字段一律拒绝。
+- **数据只按引用绑定**：数据组件只写 `result_id` 和字段名，规范里没有放数据行或数值的位置；筛选（最多 3 个条件）和聚合（`count` / `distinct` / `sum` / `avg` / `min` / `max`）由平台执行。指标和图表在编排时算好、随事件保存；表格和点位图只保存引用，打开时读结果，结果过期后这两类组件显示“数据读不到了”。
+- **出错可修正**：结构不符（`INVALID_VIEW`）、字段不存在（`FIELD_NOT_FOUND`，附可用字段）、不是数值（`FIELD_NOT_NUMERIC`）、没有坐标（`RESULT_NOT_SPATIAL`）时整份视图都不生成，错误信封指明是第几个组件、哪条规则，模型据此改一次；原样重试会被 `REPEATED_CALL` 拦住。
+- **视图不另存**：视图就是对话里的 `view` 事件。带着已有的 `view_id` 再调一次即整份更新；“重新生成”撤掉事件后视图回到上一版。系统提示词列出本对话最近 3 个视图，并附上最近一个的规格（事件去掉 `data`），“把占比换成按次数”这类追问在原规格上改。
+- **视图里没有写入口**：追问按钮（`actions`）只是替用户把一句话发出去，之后照常走识别、执行和确认卡片。
+- **接入的系统参与的位置**：清单 `fields` 声明的字段显示名和单位用于表头、图例和默认单位（R6.3）；场景剧本用 `call: canvas__compose` 步骤编排视图，加载清单时按规范检查结构（R11.8）。
+- `GET /api/view-spec` 返回规范的机器可读版本（版本号、组件目录、上限、参数 schema、示例）；`/api/config` 带 `view_spec_version`。`/mcp` 通道没有工作台：`canvas__compose` 会完成校验和绑定检查，然后返回 `NO_WORKBENCH`。
+
 ## 4. 工作台（web/）
 
 技术栈：React 19、Ant Design 6、Ant Design X 2（对话类组件）、Vite。构建产物 `web/dist` 由 Agent 服务在 `/workbench/` 提供；未构建时该地址显示构建提示。
@@ -189,12 +220,15 @@ Agent 服务（agent/，FastAPI，端口 8000）
 | 答复 | `XMarkdown` | 流式渲染；答复里的结果编号可点击 |
 | 输入框 | `Sender`、`Suggestion` | 执行中变为停止按钮；输入 `/` 选择常用任务 |
 | 工作区 | `Tabs` + iframe | 系统页面始终挂载（收起工作区时只是隐藏），保证界面工具随时可用 |
+| 视图 | 自绘组件（`components/view/`） | Agent 按视图规范编排的展示：指标卡、条形 / 折线 / 占比图、表格、点位图；图表为手写 SVG / CSS，不引入图表库 |
 
 视觉约定（`web/src/theme.ts`）：主色为信号青；琥珀色只用于写操作和确认，凡是会改业务数据的东西都带它；每个接入系统有自己的标识色（清单 `color`，未声明时按顺序分配，避开琥珀、绿、红），像地铁线路色一样贯穿执行过程、页签和工具目录；平台内置能力用灰色。
 
 字段显示名：表头、图例里的字段名按各系统清单的 `fields` 换成显示名（R6.3，经 `/api/config` 的 `systems[].fields` 与合并后的 `field_labels` 下发）；工作台代码里不写任何具体系统的字段。
 
-页签切换规则：界面工具执行成功后切到该系统页签；`render` 事件切到“结果”页签，但同一轮已经操作了系统页面时只亮提示点；窄屏下不自动弹出工作区，只在工作区按钮上提示。
+页签切换规则：界面工具执行成功后切到该系统页签；`render` 事件切到“结果”页签、`view` 事件切到“视图”页签，但同一轮已经操作了系统页面时只亮提示点；窄屏下不自动弹出工作区，只在工作区按钮上提示。
+
+数据分类色板（`theme.ts` 的 `DATA_PALETTE`）：点位图的图例和占比图的各部分用它区分类别，七个色相、固定顺序，浅色 / 深色各一档，顺序经过色觉障碍可分辨性校验，不含琥珀色；车队地图台页面用同一套，同一个结果在两边颜色一致。只有一个系列的图一律用主色。
 
 ## 5. 配置（环境变量，见 .env.example）
 
@@ -236,7 +270,7 @@ Agent 服务（agent/，FastAPI，端口 8000）
 | 3.3 自动化兜底 | 未实现 | 后续版本 |
 | 3.4 接入清单 | 已实现 | 字段见接入规则第 10 节；`python -m agent.check` 校验 |
 | 4 Function Calling 规范 | 已实现 | 命名、信封、错误、两段式写入、关键词 + 意图 + 上一轮系统路由；向量检索与程序化调用未做 |
-| 5 结果与可视化 | 部分实现 | 结果仓库、回填原系统、工作台“结果”页签；MCP Apps 未做 |
+| 5 结果与可视化 | 部分实现 | 结果仓库、回填原系统、工作台“结果”页签、Agent 按固定规范编排的“视图”页签；MCP Apps 未做 |
 | 6 运行时 | 部分实现 | 单编排 Agent、意图识别与场景剧本、知识包、界面状态、模型网关、对话保存、停止与重新生成；长任务、子 Agent 未做 |
 | 7 安全与治理 | 部分实现 | 风险分级、确认、审计（区分 Agent 与用户直接操作）、令牌绑定对话、浏览器来源校验、预览版本校验；SSO、Token Exchange、角色过滤、OpenTelemetry 未做 |
 
@@ -244,10 +278,11 @@ Agent 服务（agent/，FastAPI，端口 8000）
 
 - 新增场景：在系统目录写 `playbooks.yaml` 并在清单里引用，规则模式、模型提示、路由、常用任务自动生效，不改 Python；用 `/api/intents?text=` 调试，用 `/api/intents/log` 看哪些提问没被识别。
 - 新增槽位类型：在 `agent/slots.py` 用 `@extractor("类型名", {参数…})` 注册。
+- 新增视图组件：按 VIEW_SPEC 第 9 节——规范文档、`viewspec.py`（模型、schema、求值）、`web/src/components/view/`（渲染）、测试；改变已有字段含义时升 `spec_version`。
 - 运行时扩展：提示词改 `prompt.py`；工具调度策略（并行分批）改 `executor.py`；规划前的识别与路由改 `runtime._plan_turn`。
 - 新增能力来源：在 `agent/providers/` 下实现 `specs()` 与 `call()`，在网关 `_dispatch` 中按 `kind` 分发。
 - 身份：在 `server.py` 中从 SSO 令牌解析用户替换 `default_user`；在 `openapi_provider.py` 的请求头处加入令牌交换。
 - 持久化：对话目前是 JSON 文件，确认令牌在进程内存，结果仓库是内存 + 文件；替换为 PostgreSQL / Redis 时接口不变。
 - 模型评测：`python -m agent.evaluate` 把各系统可单独发起的场景（剧本的第一个示例）分别交给规则模式和配置的模型，以规则模式的工具序列为参考，判定模型是否调到了该调的工具、是否走到写操作确认，并列出多出的调用、失败过的调用和多用的轮数。两边各用临时数据目录；确认默认自动取消。评测环境里没有内嵌的系统页面：展示步骤两边都走画布，只靠界面工具的场景（轨迹回放、定位）标为“未评测”；追问类场景（依赖上一轮结果的，如微调、同步）暂不覆盖。
 - 模型：`llm.py` 的 `LLM` 协议只要求实现 `complete(messages, tools, on_delta=None)`；规则模式的 `RulePlanner` 也只实现这一个方法。
-- 事件协议：目前为自定义事件，字段已按“运行 → 步骤 → 确认”组织；后续可映射到 AG-UI 事件模型，工作台与运行时之间的边界不变。
+- 事件协议：目前为自定义事件，字段已按“运行 → 步骤 → 确认”组织；后续可映射到 AG-UI 事件模型，工作台与运行时之间的边界不变。`view` 事件是声明式的组件树加数据绑定，对接外部的生成式界面协议时在渲染器或导出处做映射（ROADMAP P3-6）。

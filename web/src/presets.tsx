@@ -1,6 +1,8 @@
 import {
   AppstoreOutlined,
+  BarChartOutlined,
   CarOutlined,
+  DashboardOutlined,
   EnvironmentOutlined,
   NodeIndexOutlined,
   QuestionCircleOutlined,
@@ -30,6 +32,8 @@ const ICONS: Record<string, ReactNode> = {
   car: <CarOutlined />,
   swap: <SwapOutlined />,
   sync: <SyncOutlined />,
+  dashboard: <DashboardOutlined />,
+  'bar-chart': <BarChartOutlined />,
 };
 
 const HELP_PRESET: TaskPreset = {

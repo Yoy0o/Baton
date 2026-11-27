@@ -61,6 +61,24 @@ const DARK = {
   userBubble: 'rgba(38, 166, 159, 0.16)',
 };
 
+/**
+ * 数据分类色板：点位图的图例、占比图的各部分用它区分类别（视图规范 V6.2）。
+ * - 七个色相、固定顺序，按类别名排序后依次取用；浅色、深色各取一档。顺序是校验出来的，不要随手调换：
+ *   相邻两色在红绿色觉障碍下仍能分辨（OKLab ΔE 最差的一对：浅色 10.2，深色 7.8；深色这一档落在 6–8 的下限带，
+ *   浅色下橙、青、粉对白底的对比度不到 3:1），所以用到它的组件必须同时有图例或文字标注，不能只靠颜色。
+ * - 不含黄色 / 琥珀色：琥珀色在工作台里只表示写操作和确认。
+ * - 与车队地图台页面（systems/fleet/static/map.html）的色板一致，同一个结果在两边颜色相同。
+ * - “其他”和超出色板的类别用中性灰，不再生成新的颜色。
+ */
+export const DATA_PALETTE = {
+  light: ['#257de0', '#f47230', '#00b894', '#ec4647', '#6a4ce2', '#ee7fac', '#008a17'],
+  dark: ['#338ced', '#e76624', '#00a888', '#eb6263', '#9887ef', '#e24d8b', '#0aac23'],
+};
+export const DATA_NEUTRAL = { light: '#7c8794', dark: '#6b7785' };
+/** 组件里写颜色用的 CSS 变量名：主题切换时由根节点上的变量换值，组件不用关心当前是浅色还是深色。 */
+export const DATA_COLORS = DATA_PALETTE.light.map((_, i) => `var(--bt-data-${i + 1})`);
+export const DATA_OTHER = 'var(--bt-data-other)';
+
 export function buildTheme(dark: boolean): ThemeConfig {
   const p = dark ? DARK : LIGHT;
   return {
@@ -113,5 +131,9 @@ export function cssVars(dark: boolean, token: ReturnType<typeof theme.useToken>[
     '--bt-user-bubble': p.userBubble,
     '--bt-font': FONT_FAMILY,
     '--bt-mono': FONT_MONO,
+    ...Object.fromEntries((dark ? DATA_PALETTE.dark : DATA_PALETTE.light).map((c, i) => [`--bt-data-${i + 1}`, c])),
+    '--bt-data-other': dark ? DATA_NEUTRAL.dark : DATA_NEUTRAL.light,
+    '--bt-grid': dark ? '#283238' : '#E8ECEF',
+    '--bt-axis': dark ? '#43505A' : '#C3CAD1',
   } as CSSProperties;
 }

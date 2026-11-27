@@ -6,15 +6,18 @@
 - **界面能力用一个 SDK 暴露**：地图页面把已有的“叠加图层、定位、轨迹回放”注册成工具；
 - **写操作两段式**：先预览，用户在确认卡片上点确认后才提交；
 - **大数据走引用**：工具之间只传 `result_id`，计算交给工具；
+- **展示由 Agent 按固定规范编排**：要看板、图表、汇总时，Agent 用指标卡、图表、表格、点位图自己拼出一页视图；它只说放什么、绑哪份数据，数字由平台计算，样式由工作台统一；
 - **全程可追溯**：每一步工具调用都显示在对话里，并写入审计日志。
 
 v0.2 把工作台重做成常规的 Agent 工作台（React + Ant Design X）：左侧对话列表，中间对话，右侧工作区（业务系统页面、结果、工具、审计）。对话会保存，刷新、断线重连、服务重启后都能如实还原。
 
 v0.3 把编排改成由各系统的场景剧本驱动（接入新系统、新场景不改代码），并补上单用户版放心使用需要的几件事：确认通道只对工作台页面开放、预览之后数据变了不提交、模型调用失败重试、审计和结果的留存、模型对照评测。
 
+v0.3 之后（未发布）让 Agent 可以按固定的视图规范编排工作台的展示（[docs/VIEW_SPEC.md](docs/VIEW_SPEC.md)），接入的系统在清单里声明字段显示名即可参与。
+
 产品名可在 `.env` 里用 `APP_NAME` 修改（标题、侧栏、服务名都从这里读取），不需要改代码。
 
-架构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，接入规则见 [docs/INTEGRATION_RULES.md](docs/INTEGRATION_RULES.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)，后续方向与优先级见 [docs/ROADMAP.md](docs/ROADMAP.md)。参与开发（包括用编码 Agent）先读 [AGENTS.md](AGENTS.md)。
+架构说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，接入规则见 [docs/INTEGRATION_RULES.md](docs/INTEGRATION_RULES.md)，Agent 编排界面的规范见 [docs/VIEW_SPEC.md](docs/VIEW_SPEC.md)，版本变化见 [CHANGELOG.md](CHANGELOG.md)，后续方向与优先级见 [docs/ROADMAP.md](docs/ROADMAP.md)。参与开发（包括用编码 Agent）先读 [AGENTS.md](AGENTS.md)。
 
 ## 快速开始
 
@@ -52,7 +55,8 @@ LLM_API_KEY=sk-...
 | 执行过程 | 每次工具调用是一个“站点”，颜色是所属系统的标识色，换了颜色就是换到了另一个系统；完成后折叠成一条线路缩略 | 展开看参数、预览数据、错误修正提示；点结果编号在工作区打开 |
 | 确认卡片 | 写操作的变更清单、失效倒计时 | 确认提交 / 取消；确认前不会修改业务系统 |
 | 回复下方 | 复制、重新生成（仅最后一条）、有帮助 / 没帮助、用时、token 用量（模型接口给了才有）；任务完成后给出追问建议 | 点追问建议直接发送 |
-| 右侧工作区 | 业务系统页面（内嵌，Agent 通过桥接操作它）、结果、工具、审计 | 拖动左边缘调宽；收起后系统页面保持连接 |
+| 右侧工作区 | 业务系统页面（内嵌，Agent 通过桥接操作它）、视图、结果、工具、审计 | 拖动左边缘调宽；收起后系统页面保持连接 |
+| 视图页签 | Agent 按视图规范编排的展示：指标卡、条形 / 折线 / 占比图、表格、点位图、说明文字；对话里有对应的视图卡片 | 图表悬停读数、切换到表格；点组件右上角的结果编号看原始数据；点“接下来”的按钮直接追问 |
 | 结果页签 | 本对话产生的全部结果：点位预览（与车队地图同色）、分组统计、数据表 | 在车队地图显示；下载 CSV / GeoJSON；复制编号 |
 
 窄屏（手机、平板竖屏）下对话列表改为抽屉，工作区改为浮层。支持浅色、深色和跟随系统。
@@ -72,7 +76,7 @@ LLM_API_KEY=sk-...
 | 7 | 出现确认卡片时刷新页面 | 回到同一对话，卡片仍可确认，确认后照常提交 | 会话保存与事件重放 |
 | 8 | 出现确认卡片时重启 Agent 服务 | 顶部提示断线并自动重连；这次任务显示“服务重启，这次任务中断了”，卡片显示“服务重启，没有提交”；可以在同一对话继续 | 中断如实记录，不会误提交 |
 | 9 | 打开 <http://localhost:8101/map>（不带参数） | 地图台独立运行，右上角显示“独立运行” | 接入对系统无侵入 |
-| 10 | 工作区“工具”“审计”页签 | 12 个 API / 内置工具 + 4 个界面工具，带风险等级和给模型看的描述；每次调用的发起方、结果、耗时、是否经确认 | 工具由清单生成、审计 |
+| 10 | 工作区“工具”“审计”页签 | 13 个 API / 内置工具 + 4 个界面工具，带风险等级和给模型看的描述；每次调用的发起方、结果、耗时、是否经确认 | 工具由清单生成、审计 |
 
 其他检查：
 
@@ -82,6 +86,7 @@ python -m agent.evaluate         # 模型对照评测：用场景剧本的示例
 pip install -r requirements-dev.txt && python -m pytest -q   # 覆盖接入规则、剧本与意图识别、网关、场景、协议、会话
 curl -s -G localhost:8000/api/intents --data-urlencode "text=把北京晚班的司机分成 4 组"   # 只识别不执行：命中的场景、取出的参数
 curl -s "localhost:8000/api/intents/log?matched=false"       # 识别记录：命中率、没识别到的提问（补剧本的依据）
+curl -s localhost:8000/api/view-spec                         # 视图规范的机器可读版本：组件目录、上限、参数 schema
 cd web && npm run typecheck      # 工作台类型检查
 curl -s -X POST localhost:8000/mcp -H 'content-type: application/json' \
      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'     # 以 MCP 形式查看工具目录
@@ -100,7 +105,8 @@ agent/                Agent 服务
   conversations.py      对话保存与重放（data/conversations/）
   gateway.py            能力网关：目录、路由、校验、风险策略、confirm_token、重复失败拦截、审计
   providers/            三类能力来源：openapi_provider / bridge_provider / builtin_provider
-  results.py            结果仓库与格式转换
+  results.py            结果仓库、格式转换、行筛选与聚合
+  viewspec.py           视图规范：Agent 编排界面的固定组件目录（校验、绑定结果并算数、view 事件）
   analytics.py          带人数上限的空间分组算法
   manifest.py           接入清单模型与规则校验
   llm.py / rule_planner.py   OpenAI 兼容模型接入（流式）/ 规则模式（按剧本执行）
@@ -109,14 +115,14 @@ agent/                Agent 服务
 web/                  工作台前端（React + Ant Design X + Vite），构建产物在 web/dist
   src/App.tsx           布局、会话、实时事件
   src/store.ts          由事件重放得到对话视图（实时与历史同一套逻辑）
-  src/components/       对话、执行过程、确认卡片、工作区各页签
+  src/components/       对话、执行过程、确认卡片、工作区各页签；view/ 是视图规范的固定渲染器
 sdk/agent-bridge.js   前端桥接 SDK（接口对齐 WebMCP）
 systems/              三个模拟业务系统，各带 manifest.yaml、SKILL.md；fleet、dispatch 带场景剧本 playbooks.yaml
   fleet/                车队追踪地图台：REST API + 地图页面（页面末尾是接入代码）
   tms/                  排班系统：REST API
   dispatch/             调度系统：REST API（预览 / 提交），adapter_hooks.py 格式映射示例
 tests/                测试
-docs/                 架构说明、接入规则、路线图（ROADMAP.md）
+docs/                 架构说明、接入规则、视图规范（VIEW_SPEC.md）、路线图（ROADMAP.md）
   adr/                  架构决策记录（为什么这样设计）
   devlog/               开发日志（每次开发任务的改动、验证、遗留问题）
 ```
@@ -124,7 +130,7 @@ docs/                 架构说明、接入规则、路线图（ROADMAP.md）
 ## 接入你自己的系统
 
 1. 确认系统有 OpenAPI 文档，要暴露的接口有 `operationId`；
-2. 参照 `systems/fleet/manifest.yaml` 新建 `systems/<名称>/manifest.yaml`，列出白名单、重写描述、标风险，可选 `color` 指定系统标识色；
+2. 参照 `systems/fleet/manifest.yaml` 新建 `systems/<名称>/manifest.yaml`，列出白名单、重写描述、标风险，可选 `color` 指定系统标识色、`fields` 声明字段的显示名和单位（表头、图例、Agent 编排的视图都用它）；
 3. 有写操作时提供预览 / 提交成对接口；需要界面能力时参照 `map.html` 末尾引入 SDK；
 4. 可选：参照 `systems/fleet/playbooks.yaml` 为常见任务写场景剧本，规则模式就能执行它，模型模式会参考它，工作台常用任务里也会出现；
 5. 运行 `python -m agent.check systems/<名称>/manifest.yaml -v`，用 `/api/intents?text=…` 检查识别，再到工作台试跑。
@@ -138,6 +144,7 @@ docs/                 架构说明、接入规则、路线图（ROADMAP.md）
 - 对话保存在 `data/conversations/`（每个对话一个 JSON 文件）；确认令牌在进程内存中，服务重启后待确认的写操作作废（如实显示为中断）；结果保存 24 小时，过期自动清理；审计文件按大小轮转、不自动删除。
 - 不支持编辑已发送的消息、分支对话、附件上传；“重新生成”只针对最后一条回复。
 - 界面工具只支持内嵌在工作台中的页面（内嵌模式），只能是只改界面或只读。
+- Agent 编排的视图只能用规范里的五种组件（说明文字、指标卡、图表、表格、点位图），不能自由排版，也不执行模型生成的 HTML 或脚本；不支持跨结果连接、时间分桶、多序列图表、组件联动；点位图是不含底图的示意图。视图里的表格和点位图依赖结果仓库，结果过期（24 小时）后读不到，指标和图表不受影响。
 - 工具超过 30 个时按关键词、识别出的意图、上一轮用过的系统路由，没有向量检索；没有程序化工具调用、长任务、子 Agent、MCP Apps、自动化兜底。
 - `/mcp` 只实现 `initialize`、`tools/list`、`tools/call`，用于调试。
 - 分组算法为纯 Python，适合 2000 个点以内；结果页的点位预览为轻量示意图，完整地图交互在业务系统页面里。

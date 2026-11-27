@@ -2,7 +2,7 @@
  * 会话视图：由服务端事件“重放”得到。实时事件和打开历史会话时加载的事件走同一个 reducer，
  * 所以刷新页面、切换会话后看到的执行过程、确认卡片、答复与实时看到的一致。
  */
-import type { AgentEvent, FeedbackValue, Risk, Row, ToolKind } from './api';
+import type { AgentEvent, FeedbackValue, Risk, Row, ToolKind, UnknownBlock, ViewAction, ViewBlock } from './api';
 
 export type StepStatus = 'running' | 'waiting' | 'success' | 'error' | 'cancelled';
 export type RunStatus = 'running' | 'completed' | 'stopped' | 'error' | 'interrupted';
@@ -31,6 +31,8 @@ export interface ToolStep {
   preview?: Row[];
   changes?: Row[];
   columns?: string[];
+  /** canvas__compose 编排出的视图 */
+  viewId?: string;
 }
 
 export interface NoteStep {
@@ -61,6 +63,17 @@ export interface RenderInfo {
   title?: string;
 }
 
+/** Agent 按视图规范编排的一页视图（view 事件）。同一个 viewId 的后一份整体替换前一份。 */
+export interface ViewInfo {
+  viewId: string;
+  runId: string;
+  specVersion: number;
+  title: string;
+  blocks: (ViewBlock | UnknownBlock)[];
+  actions: ViewAction[];
+  createdAt: number;
+}
+
 /** 这次运行按场景剧本识别出的意图（run_started.intent）；没识别到为 null。 */
 export interface RunIntent {
   id: string;
@@ -85,6 +98,8 @@ export interface Run {
   error?: string;
   confirms: ConfirmInfo[];
   renders: RenderInfo[];
+  /** 这次运行里编排（或更新）的视图，按事件顺序；同一个视图改了几次就有几条 */
+  views: ViewInfo[];
   durationMs?: number;
   /** 本次运行的 token 用量（模型接口给了才有；规则模式没有） */
   usage?: RunUsage;
@@ -129,6 +144,7 @@ function newRun(e: AgentEvent): Run {
     status: 'running',
     confirms: [],
     renders: [],
+    views: [],
     suggestions: [],
   };
 }
@@ -169,6 +185,19 @@ function finishStep(s: ToolStep, e: AgentEvent): ToolStep {
     preview: e.preview,
     changes: e.changes,
     columns: e.columns,
+    viewId: e.view_id,
+  };
+}
+
+function toView(e: AgentEvent): ViewInfo {
+  return {
+    viewId: String(e.view_id),
+    runId: String(e.run_id),
+    specVersion: Number(e.spec_version ?? 1),
+    title: String(e.title || '视图'),
+    blocks: Array.isArray(e.blocks) ? (e.blocks as (ViewBlock | UnknownBlock)[]).filter((b) => b && typeof b === 'object') : [],
+    actions: Array.isArray(e.actions) ? (e.actions as ViewAction[]).filter((a) => a?.label && a?.prompt) : [],
+    createdAt: Number(e.created_at ?? Date.now() / 1000),
   };
 }
 
@@ -233,6 +262,8 @@ function reduceRun(r: Run, e: AgentEvent): Run {
         ...r,
         renders: [...r.renders, { resultId: String(e.result_id), resultType: e.result_type, colorBy: e.color_by, title: e.title }],
       };
+    case 'view':
+      return { ...r, views: [...r.views, toView(e)] };
     case 'message':
       return {
         ...r,
@@ -378,4 +409,19 @@ export function resultsOf(view: ConvView | undefined): { resultId: string; resul
     }
   }
   return [...out.values()];
+}
+
+/**
+ * 本会话现有的视图：同一个 viewId 取最后一版，按最后更新的先后排列（最新的在最后）。
+ * 视图不另存，就是各次运行里的 view 事件——“重新生成”撤掉一次运行后，它改过的视图自然回到上一版。
+ */
+export function viewsOf(view: ConvView | undefined): ViewInfo[] {
+  const latest = new Map<string, ViewInfo>();
+  for (const run of view?.runs || []) {
+    for (const v of run.views) {
+      latest.delete(v.viewId); // 重新插入，保持“最后更新的在最后”
+      latest.set(v.viewId, v);
+    }
+  }
+  return [...latest.values()];
 }

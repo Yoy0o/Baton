@@ -78,7 +78,7 @@ class Gateway:
         self.audit = audit
         self.http = http
         self.apis = {m.system: OpenAPIProvider(m, http, store, settings.http_timeout_s) for m in manifests if m.api}
-        self.builtin = BuiltinProvider(store)
+        self.builtin = BuiltinProvider(store, self.field_labels)  # 编排视图时按清单取字段显示名（R6.3）
         self.confirms: dict[str, PendingConfirm] = {}
         self._validators: dict[str, Draft202012Validator] = {}
         self._colors = {}

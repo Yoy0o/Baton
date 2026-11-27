@@ -1,29 +1,30 @@
 # AGENTS.md
 
-给在本仓库工作的编码 Agent 看的速查。产品说明见 [README.md](README.md)，完整架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，系统接入规则见 [docs/INTEGRATION_RULES.md](docs/INTEGRATION_RULES.md)，设计理由见 [docs/adr/](docs/adr/README.md)，接下来做什么见 [docs/ROADMAP.md](docs/ROADMAP.md)；这里不重复，只写动手前必须知道的事。任务结束前按“完成前检查”和“文档与留痕”两节收尾。
+给在本仓库工作的编码 Agent 看的速查。产品说明见 [README.md](README.md)，完整架构见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，系统接入规则见 [docs/INTEGRATION_RULES.md](docs/INTEGRATION_RULES.md)，Agent 编排界面的规范见 [docs/VIEW_SPEC.md](docs/VIEW_SPEC.md)，设计理由见 [docs/adr/](docs/adr/README.md)，接下来做什么见 [docs/ROADMAP.md](docs/ROADMAP.md)；这里不重复，只写动手前必须知道的事。任务结束前按“完成前检查”和“文档与留痕”两节收尾。
 
 ## 项目是什么
 
-Baton：通用 Agent 通过**能力网关**调度多个操作类 Web 系统。Agent 只做编排，所有系统能力统一成工具；后端零改动接入（OpenAPI + 接入清单），界面能力用桥接 SDK 暴露，写操作必须“预览 → 用户确认 → 提交”。当前版本 v0.3，单用户版。
+Baton：通用 Agent 通过**能力网关**调度多个操作类 Web 系统。Agent 只做编排，所有系统能力统一成工具；后端零改动接入（OpenAPI + 接入清单），界面能力用桥接 SDK 暴露，写操作必须“预览 → 用户确认 → 提交”；结果怎么呈现也可以由 Agent 按固定的视图规范编排。当前版本 v0.3，单用户版。
 
 ## 架构一图
 
 ```
-web/ 工作台 (React + Ant Design X)      ← WS /ws/workbench、REST /api/*
+web/ 工作台 (React + Ant Design X)      ← WS /ws/workbench、REST /api/*      components/view/ 视图规范的固定渲染器
    └─ iframe: 业务系统页面 + sdk/agent-bridge.js  ← WS /ws/bridge
 agent/ Agent 服务 (FastAPI :8000)
    server.py  HTTP/WS 入口          runtime.py  编排循环（识别→选工具→模型→执行）、停止/重新生成、确认等待、事件推送
    prompt.py  系统提示词            executor.py 工具调度（相邻只读调用并行、写操作单独执行）、执行过程事件
    intents.py 场景剧本模型·意图识别·R11 校验   slots.py 槽位类型   playbook.py 剧本执行器（规则模式）·给模型的提示
    transcript.py 消息历史解析       gateway.py 目录·校验·风险·confirm_token·重复失败拦截·审计
-   providers/ openapi（API）· bridge（界面）· builtin（分组/画布/结果）   conversations.py 对话 JSON 与事件重放
-   results.py 结果仓库(result_id)   audit.py 审计   intent_log.py 识别记录   llm.py / rule_planner.py 模型 / 规则模式（只调剧本，不写场景）
+   providers/ openapi（API）· bridge（界面）· builtin（分组/画布/视图编排/结果）   conversations.py 对话 JSON 与事件重放
+   viewspec.py 视图规范：Agent 编排界面的固定组件目录（校验·绑定结果算数·view 事件）
+   results.py 结果仓库(result_id)·行筛选与聚合   audit.py 审计   intent_log.py 识别记录   llm.py / rule_planner.py 模型 / 规则模式（只调剧本，不写场景）
    manifest.py 清单模型与规则校验   check.py 接入检查命令   analytics.py 带人数上限的空间分组
    evaluate.py 模型对照评测命令（规则模式的工具序列作参考）
 systems/  三个模拟业务系统 fleet:8101 · tms:8102 · dispatch:8103，各带 manifest.yaml + SKILL.md，fleet/dispatch 带 playbooks.yaml；样例数据在 _sample_data.py
 ```
 
-数据流要点：识别意图（规则匹配，不调模型）→ 模型（或规则模式按剧本）→ 运行时执行器 → `Gateway.call()` → provider；工具结果入结果仓库，模型只拿 `result_id`、摘要和 ≤5 条预览。场景剧本只是产出与模型相同的工具调用，不绕过网关和确认（ADR-0011）。
+数据流要点：识别意图（规则匹配，不调模型）→ 模型（或规则模式按剧本）→ 运行时执行器 → `Gateway.call()` → provider；工具结果入结果仓库，模型只拿 `result_id`、摘要和 ≤5 条预览。场景剧本只是产出与模型相同的工具调用，不绕过网关和确认（ADR-0011）。展示有三档：系统自己的界面工具、`canvas__show`（一个结果的固定版式）、`canvas__compose`（按视图规范编排一页视图，平台从 `result_id` 算数、发 `view` 事件，ADR-0014）。
 
 ## 常用命令
 
@@ -51,7 +52,8 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 4. **界面工具只能是 `view` / `read`**（[ADR-0005](docs/adr/0005-ui-tools-view-read-only.md)），业务写入只走 API 预览/提交。工具必须在清单 `ui_bridge.tools` 白名单中。
 5. **坐标统一 WGS84**（[ADR-0006](docs/adr/0006-wgs84-coordinates.md)），GeoJSON 顺序 [经度, 纬度]；系统内部的其他坐标系在钩子或系统接口内转换。
 6. **事件即真相**（[ADR-0007](docs/adr/0007-event-sourced-workbench.md)）。工作台只有一套 reducer（`web/src/store.ts`），实时事件和历史重放共用；需要重放的事件带递增 `seq` 并落盘。新增事件类型时同时改 `runtime.py`/`conversations.py`、`store.ts`，并更新 ARCHITECTURE 3.5 的事件表。
-7. **协议字段同步**：改动 WS 消息、信封、清单字段时，同步更新 `docs/` 对应章节；规则编号（R1.1 等）与代码校验提示一一对应，别改号，新规则追加新编号。
+7. **协议字段同步**：改动 WS 消息、信封、清单字段、视图规范时，同步更新 `docs/` 对应章节；规则编号（接入规则 R1.1 等、视图规范 V1.1 等）与代码校验提示一一对应，别改号，新规则追加新编号。
+8. **Agent 编排的界面只能来自视图规范**（[ADR-0014](docs/adr/0014-agent-composed-views.md)，[VIEW_SPEC](docs/VIEW_SPEC.md)）。模型只输出声明（组件 + `result_id` + 字段名），经 `canvas__compose` 走网关；不要让模型输出的 HTML / CSS / 脚本进入工作台页面，不要在规范里开放样式、数据行或手写数值（数字一律由平台从结果算出，`results.py` 一份实现），视图里不放写业务系统的入口（追问按钮只是替用户发一句话）。`view` 事件长期保存：渲染器要一直兼容旧 `spec_version`。
 
 ## 常见改动怎么做
 
@@ -65,12 +67,14 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 | 改接入规则 / 清单字段 | `agent/manifest.py`（校验提示带规则编号）+ INTEGRATION_RULES 对应规则和第 10 节字段参考 + `tests/test_manifest.py` |
 | 新增能力来源 | `agent/providers/` 实现 `specs()` 与 `call()`，在 `gateway._dispatch` 按 `kind` 分发 |
 | 新增内置工具 | `providers/builtin_provider.py` |
+| 新增 / 改视图组件、视图规范的规则 | 按 VIEW_SPEC 第 9 节：`docs/VIEW_SPEC.md`（规则编号 V…）+ `agent/viewspec.py`（模型、给模型的扁平 schema、求值）+ `web/src/api.ts` 类型与 `web/src/components/view/`（渲染）+ `tests/test_viewspec.py`；改变已有字段含义时升 `spec_version`；重建 `web/dist` |
+| 改行筛选 / 聚合语义 | `agent/results.py`（`filter_rows`、`aggregate`、`group_aggregate`，视图求值和 `/api/results` 行查询共用，不要在前端另写一份）+ VIEW_SPEC 第 3 节 |
 | 改桥接 SDK / 桥接协议 | `sdk/agent-bridge.js`（纯 JS，无需构建）+ `providers/bridge_provider.py`；参考实现是 `systems/fleet/static/map.html` 末尾；同步 ARCHITECTURE 3.4 与 INTEGRATION_RULES 第 5 节 |
 | 新增 / 改 REST 或 WS 接口 | `agent/server.py`；前端调用在 `web/src/api.ts`、`web/src/socket.ts`；同步 ARCHITECTURE 第 1 节和 3.5 节 |
 | 换模型接口 | `llm.py`，只需满足 `complete(messages, tools, on_delta=None)`；换了模型或改了提示词后跑 `python -m agent.evaluate`，结果记进开发日志 |
 | 改样例数据或场景剧本 | `systems/_sample_data.py`、`systems/*/playbooks.yaml`；README“验证清单”里的数字和 `tests/test_scenarios.py` 依赖它们，一并核对 |
 | 新增配置项 | `agent/config.py` 的 `Settings` + `.env.example` + ARCHITECTURE 第 5 节 |
-| 工作台界面 | `web/src/components/`；视觉约定在 `web/src/theme.ts`（琥珀色只表示写操作/确认，系统标识色避开琥珀、绿、红）；改完重建 `web/dist` |
+| 工作台界面 | `web/src/components/`；视觉约定在 `web/src/theme.ts`（琥珀色只表示写操作/确认，系统标识色避开琥珀、绿、红；区分数据类别只用 `DATA_PALETTE`，它与 `systems/fleet/static/map.html` 的色板一致，改动要两边一起改并重新校验可分辨性）；字段的中文名来自清单 `fields`，不要写进前端；改完重建 `web/dist` |
 | 发版 / 改版本号 | `agent/__init__.py` 的 `__version__`、`web/package.json` 与 `package-lock.json`、`sdk/agent-bridge.js` 头注释、README / ARCHITECTURE 标题；CHANGELOG 把“未发布”落成版本号和日期 |
 
 ## 代码约定
@@ -107,6 +111,7 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 | 新增、放宽或替换约束；引入依赖、存储、协议；方案取舍 | `docs/adr/` 新增一篇（[模板](docs/adr/template.md)），更新 ADR 索引 |
 | 组件、请求链路、事件协议、配置项 | ARCHITECTURE 对应章节（配置是第 5 节，事件是 3.5 节） |
 | 接入规则、清单字段、剧本字段 | INTEGRATION_RULES |
+| 视图组件、数据绑定规则、渲染约定 | VIEW_SPEC |
 | 启动方式、验证清单、版本边界 | README |
 | 后续方向、优先级、条目状态（开始做、做完、新发现的问题） | [docs/ROADMAP.md](docs/ROADMAP.md) |
 | Agent 的工作约定本身 | 本文件 |

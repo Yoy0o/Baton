@@ -178,6 +178,12 @@ def test_mcp_endpoint(settings, transport):
         assert res["type"] == "FeatureCollection" and len(res["features"]) == sc["total"]
         denied = c.post("/mcp", json={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "dispatch__apply_regroup", "arguments": {"confirm_token": "cf_x"}}}).json()
         assert denied["result"]["isError"] is True
+        # 编排视图要有工作台：MCP 通道能看到这个工具、能用它检查规范，但展示不了
+        compose = next(t for t in tools if t["name"] == "canvas__compose")
+        assert compose["_meta"]["io.baton/risk"] == "view" and "blocks" in compose["inputSchema"]["properties"]
+        view = {"title": "看板", "blocks": [{"type": "table", "result_id": sc["result_id"]}]}
+        no_ui = c.post("/mcp", json={"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "canvas__compose", "arguments": view}}).json()
+        assert no_ui["result"]["structuredContent"]["error_code"] == "NO_WORKBENCH"
         assert c.post("/mcp", json={"jsonrpc": "2.0", "id": 5, "method": "nope"}).json()["error"]["code"] == -32601
 
 
@@ -232,3 +238,27 @@ def test_intent_log_reports_unmatched_requests(settings, transport):
         assert [e["intent"]["id"] for e in only_hit] == ["stops"] and only_hit[0]["run_id"].startswith("run_")
     with _client(settings, transport) as c:  # 同一个数据目录，相当于重启
         assert c.get("/api/intents/log").json()["stats"]["runs"] == 4
+
+
+def test_result_rows_query_and_view_spec(settings, transport):
+    """视图里的表格和点位图按引用读数据：行查询带筛选、排序、上限（VIEW_SPEC V3.5）；规范本身可以按接口取到。"""
+    with _client(settings, transport) as c:
+        call = c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "fleet__search_stops", "arguments": {"lookback_h": 24, "min_duration_min": 120}}}).json()
+        rid = call["result"]["structuredContent"]["result_id"]
+        plain = c.get(f"/api/results/{rid}?format=rows").json()
+        assert plain["total"] == plain["matched"] == len(plain["rows"]) == 34
+        where = '[{"field": "duration_min", "op": "gt", "value": 240}, {"field": "customer", "op": "eq", "value": "顺达快运"}]'
+        q = c.get(f"/api/results/{rid}", params={"format": "rows", "where": where, "sort_by": "duration_min", "descending": "true", "limit": 3}).json()
+        assert q["total"] == 34 and 0 < q["matched"] < 34 and len(q["rows"]) == min(3, q["matched"])
+        assert all(r["customer"] == "顺达快运" and r["duration_min"] > 240 for r in q["rows"])
+        assert [r["duration_min"] for r in q["rows"]] == sorted((r["duration_min"] for r in q["rows"]), reverse=True)
+        # 条件写错、字段不存在：400 并说明原因
+        bad = c.get(f"/api/results/{rid}", params={"format": "rows", "where": '[{"field": "customer", "op": "like", "value": "顺"}]'})
+        assert bad.status_code == 400 and "V3.4" in bad.json()["detail"]
+        assert c.get(f"/api/results/{rid}", params={"format": "rows", "sort_by": "nope"}).status_code == 400
+        assert c.get("/api/results/res_00000000?format=rows").status_code == 404
+
+        spec = c.get("/api/view-spec").json()
+        assert spec["version"] == 1 and {b["type"] for b in spec["blocks"]} == {"text", "stat", "chart", "table", "map"}
+        assert spec["schema"]["required"] == ["title", "blocks"] and spec["limits"]["blocks"] == 12
+        assert c.get("/api/config").json()["view_spec_version"] == 1

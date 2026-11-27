@@ -1,4 +1,4 @@
-"""系统提示词：工作规则 + 当前环境（时间、已打开的界面、界面状态、已有结果）+ 本轮任务识别 + 相关系统的知识包。
+"""系统提示词：工作规则 + 当前环境（时间、已打开的界面、界面状态、已有结果和视图）+ 本轮任务识别 + 相关系统的知识包。
 
 每一步调用模型前重新组装：界面工具会随页面开关变化，结果列表会随工具调用增长。
 """
@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from typing import Any
 
 from .config import Settings
 from .contracts import ToolSpec
 from .gateway import Gateway
 from .results import ResultStore
+from .viewspec import spec_of
 
 SYSTEM_PROMPT = """你是“{app_name}”，一个多系统编排助手：通过工具调度多个业务系统完成用户的任务。现在是 {now}。
 
@@ -18,7 +20,7 @@ SYSTEM_PROMPT = """你是“{app_name}”，一个多系统编排助手：通过
 1. 只依据工具返回的数据作答，不编造数据；数据不够时说明缺什么。
 2. 列表数据只通过 result_id 在工具之间传递，不要手抄、改写或编造 result_id。
 3. 写操作：先调用 *_preview 拿到变更和 confirm_token，再调用对应的 *_apply 并传入 confirm_token。运行时会向用户展示确认卡片并等待决定，你不要在文字里征求确认，也不要伪造 confirm_token。用户拒绝后不要重复提交。
-4. 展示结果：用户已打开对应系统界面时，优先用该系统的界面工具（如 fleet__show_result_layer）；否则用 canvas__show 在工作台展示。
+4. 展示结果，按用户要看什么来选：只看某一个结果、且对应系统界面已打开时，优先用该系统的界面工具（如 fleet__show_result_layer），否则用 canvas__show；用户要看板、汇总、对比、图表，或要把几块内容放在一起看时，用 canvas__compose 编排视图。编排视图只能用它列出的组件，组件靠 result_id 和字段名绑定数据，数值由平台计算——不要在视图或答复里手写数据、HTML、样式；答复里引用视图上的数字时以 canvas__compose 的返回值为准。
 5. 汇总类问题（数量、分布、最大最小）用 results__stats 计算，不要心算。
 6. 坐标统一 WGS84（经度, 纬度）。
 7. 工具报错时先读 fix_hint，修正后最多重试一次；仍失败就如实告诉用户。互不依赖的查询可以在同一轮里一起调用。
@@ -27,7 +29,11 @@ SYSTEM_PROMPT = """你是“{app_name}”，一个多系统编排助手：通过
 已打开的系统界面：{ui}
 界面当前状态：{view_state}
 本会话已有结果（最近 10 个）：{results}
+本会话已有视图（最近 3 个）：{views}
 {intent}{skills}"""
+
+_RESULT_FIELDS = 12  # 结果列表里每个结果最多列出几个字段名：编排视图时要按字段名绑定
+_VIEW_SPEC_CHARS = 2400  # 最近一个视图的规格超过这个长度就不放进提示词（模型仍可按 view_id 整份重写）
 
 
 class PromptBuilder:
@@ -36,7 +42,16 @@ class PromptBuilder:
         self.gw = gateway
         self.store = store
 
-    def build(self, *, session_id: str, client_id: str, user: str, specs: list[ToolSpec], intent_hint: str = "") -> str:
+    def build(
+        self,
+        *,
+        session_id: str,
+        client_id: str,
+        user: str,
+        specs: list[ToolSpec],
+        intent_hint: str = "",
+        composed: list[dict[str, Any]] | None = None,  # 本对话里 Agent 编排过的视图（view 事件）
+    ) -> str:
         now = datetime.now(self.s.tzinfo)  # 与规则模式同一个时区来源（AGENT_TZ）
         ui_systems = sorted({s.system for s in specs if s.kind == "ui"})
         ui = "、".join(
@@ -44,7 +59,9 @@ class PromptBuilder:
         ) or "无（界面工具不可用，展示请用 canvas__show）"
         views = self.gw.hub.view_states(client_id, user)
         results = [r.meta() for r in sorted(self.store.list_for_session(session_id), key=lambda r: r.created_at)[-10:]]
-        brief = [{k: r[k] for k in ("result_id", "result_type", "summary")} for r in results]
+        brief = [
+            {**{k: r[k] for k in ("result_id", "result_type", "summary")}, "fields": r["fields"][:_RESULT_FIELDS]} for r in results
+        ]
         used = {s.system for s in specs}
         skills = "\n\n".join(
             f"## 系统知识：{m.title}（{m.system}）\n{strip_frontmatter(m.skill_text)}"
@@ -57,9 +74,26 @@ class PromptBuilder:
             ui=ui,
             view_state=json.dumps(views, ensure_ascii=False) if views else "无",
             results=json.dumps(brief, ensure_ascii=False) if brief else "无",
+            views=describe_views(composed or []),
             intent=f"\n{intent_hint}\n\n" if intent_hint else "",
             skills=skills,
         )
+
+
+def describe_views(views: list[dict[str, Any]]) -> str:
+    """本对话里 Agent 编排过的视图（view 事件，旧的在前）：列出最近 3 个，并附上最近一个的规格。
+
+    用户说“把饼图换成柱状图”“再加一张表”时，模型要在原规格上改；规格就是事件去掉平台算出的 data（viewspec.spec_of）。
+    """
+    if not views:
+        return "无"
+    recent = views[-3:]
+    brief = [{"view_id": v.get("view_id"), "title": v.get("title"), "blocks": [b.get("type") for b in v.get("blocks") or []]} for v in recent]
+    text = json.dumps(brief, ensure_ascii=False)
+    spec = json.dumps(spec_of(recent[-1]), ensure_ascii=False)
+    if len(spec) <= _VIEW_SPEC_CHARS:
+        text += f"\n最近一个视图的规格（要修改它时在此基础上调整，带上 view_id 重新调用 canvas__compose）：{spec}"
+    return text
 
 
 def strip_frontmatter(text: str) -> str:

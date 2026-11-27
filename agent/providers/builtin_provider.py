@@ -1,11 +1,12 @@
-"""内置能力：平台自带、与具体业务系统无关的工具——空间分组、画布展示、结果查看与统计。"""
+"""内置能力：平台自带、与具体业务系统无关的工具——空间分组、画布展示、视图编排、结果查看与统计。"""
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 from typing import Any
 
+from .. import viewspec
 from ..analytics import capacitated_kmeans
-from ..contracts import ToolError, ToolSpec, ok_envelope
+from ..contracts import PLATFORM_FIELDS, ToolError, ToolSpec, ok_envelope
 from ..results import ResultStore, geojson_of, rows_of
 from . import CallContext, CallOutcome
 
@@ -55,6 +56,7 @@ _SPECS: list[ToolSpec] = [
         description=(
             "在 Agent 工作台的结果画布中展示一个结果：带坐标的显示为地图点位加表格，其他显示为表格。"
             "用于跨系统结果，或对应系统界面没有打开时。只改界面，不改业务数据。"
+            "要看板、图表、汇总或把几块内容放在一起时改用 canvas__compose。"
         ),
         input_schema={
             "type": "object",
@@ -65,6 +67,21 @@ _SPECS: list[ToolSpec] = [
             },
             "required": ["result_id"],
         },
+    ),
+    ToolSpec(
+        name="canvas__compose",
+        system="canvas",
+        kind="builtin",
+        title="编排视图",
+        risk="view",
+        description=(
+            "按用户的要求把结果编排成一页视图，显示在工作台“视图”页签：指标卡、图表、表格、点位图、说明文字任意组合。"
+            "用于看板、汇总、对比、“画个图”这类要求；只看某一个结果用 canvas__show 或系统的界面工具。"
+            "组件只能用这里列出的五种，数据组件只写 result_id 和字段名（见产生该结果的工具返回的 fields），"
+            "筛选和统计由平台计算并在返回值里给出——不要自己写数值、数据行、HTML 或样式。只改界面，不改业务数据。"
+        ),
+        input_schema=viewspec.COMPOSE_SCHEMA,
+        examples=[viewspec.COMPOSE_EXAMPLE],
     ),
     ToolSpec(
         name="results__preview",
@@ -106,9 +123,14 @@ _SPECS: list[ToolSpec] = [
 BUILTIN_TOOLS = frozenset(s.name for s in _SPECS)
 
 
+def _platform_labels(system: str | None = None) -> dict[str, dict[str, Any]]:
+    return {k: {"label": v} for k, v in PLATFORM_FIELDS.items()}
+
+
 class BuiltinProvider:
-    def __init__(self, store: ResultStore):
+    def __init__(self, store: ResultStore, labels: viewspec.Labels = _platform_labels):
         self.store = store
+        self.labels = labels  # 字段显示名（R6.3），由网关按清单提供；单独使用时只认识平台自己产出的字段
         self._specs = {s.name: s for s in _SPECS}
 
     def specs(self) -> list[ToolSpec]:
@@ -118,6 +140,7 @@ class BuiltinProvider:
         handler = {
             "analytics__run_grouping": self._run_grouping,
             "canvas__show": self._canvas_show,
+            "canvas__compose": self._canvas_compose,
             "results__preview": self._results_preview,
             "results__stats": self._results_stats,
         }.get(name)
@@ -214,6 +237,27 @@ class BuiltinProvider:
             }
         )
         return ok_envelope(f"已在工作台画布展示 {res.id}（{res.total if res.total is not None else 1} 条）")
+
+    async def _canvas_compose(self, args: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
+        """按视图规范编排一页视图（ADR-0014）：校验规范 → 绑定结果、算出指标和图表 → 发 view 事件。
+
+        先校验、再求值、最后才看有没有工作台：没有工作台的通道（/mcp）也能用它检查一份规范写得对不对。
+        """
+        spec = viewspec.parse(args)
+        view, brief = viewspec.evaluate(spec, self.store, ctx.user, self.labels)
+        if ctx.emit is None:
+            raise ToolError("NO_WORKBENCH", "当前没有连接工作台，无法展示视图", "在 Agent 工作台中发起该请求")
+        await ctx.emit({"type": "view", **view})
+        verb = "已更新视图" if spec.view_id else "已在工作台编排视图"
+        return ok_envelope(
+            f"{verb}“{spec.title}”（{len(view['blocks'])} 个组件）",
+            data=brief,
+            view_id=view["view_id"],
+            next_hints=[
+                "答复里引用数字时以这里返回的为准",
+                f"要修改这个视图：带上 view_id=\"{view['view_id']}\" 和修改后的完整 blocks 重新调用 canvas__compose",
+            ],
+        )
 
     # ------------------------------------------------------------------ 结果查看与统计
     async def _results_preview(self, args: dict[str, Any], ctx: CallContext) -> dict[str, Any]:
