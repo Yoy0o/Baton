@@ -52,5 +52,19 @@ ui_bridge:
     - {tool: focus_driver, risk: view, title: 定位司机}
     - {tool: play_track, risk: view, title: 轨迹回放}
 
+fields:                            # 字段显示名（R6.3）：工作台的表头、图例用它代替字段名
+  driver_id: 司机 ID
+  name: 姓名
+  region: 区域
+  home_area: 常驻片区
+  status: 状态
+  speed_kmh: {label: 速度, unit: km/h}
+  ts: 上报时间
+  asset_id: 资产
+  customer: 客户
+  started_at: 开始停留
+  duration_min: {label: 停留时长, unit: 分钟}
+  address: 地址
+
 skill: SKILL.md
 playbooks: playbooks.yaml        # 场景剧本：意图识别 + 规则模式步骤（INTEGRATION_RULES 第 11 节）

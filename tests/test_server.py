@@ -39,6 +39,9 @@ def test_config_and_tools(settings, transport):
         assert fleet["embed_url"].endswith("/map") and fleet["color"] == "#2563EB"
         assert {"tool": "play_track", "title": "轨迹回放"} in fleet["ui_tools"]
         assert cfg["systems_meta"]["analytics"]["builtin"] is True
+        # 字段显示名（R6.3）：系统清单声明的 + 平台自己产出的字段；带单位的原样给出
+        assert fleet["fields"]["duration_min"] == {"label": "停留时长", "unit": "分钟"}
+        assert cfg["field_labels"]["from_group"] == {"label": "原组"} and cfg["field_labels"]["group"] == {"label": "组号"}
         assert [p["id"] for p in cfg["presets"]] == ["regroup", "stops", "track", "locate"]
         assert cfg["presets"][0]["prompt"].startswith("把华东区明天早班") and cfg["presets"][0]["icon"] == "team"
         # 场景剧本调试：只识别，不执行

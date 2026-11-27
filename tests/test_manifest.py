@@ -72,6 +72,8 @@ def test_env_expansion(tmp_path, monkeypatch):
         ("color: red", "RRGGBB"),
         ("ui_bridge: {enabled: true}", "R5.2"),
         ("auth: {mode: token_exchange}", "R8.1"),
+        ("fields: {duration_min: {label: 停留时长, unit: 分钟每次每台挂车累计}}", "R6.3"),
+        ("fields: {duration_min: {unit: 分钟}}", "R6.3"),
         (
             """
             api:
@@ -106,3 +108,10 @@ api:
         )
     )
     assert m.api_tool("preview_x").pairs_with == "apply_x"
+
+
+def test_field_labels(tmp_path):
+    """字段显示名（R6.3）：可以简写成字符串，也可以带单位；只影响展示。"""
+    m = load_manifest(write(tmp_path, BASE + "fields: {driver_id: 司机 ID, duration_min: {label: 停留时长, unit: 分钟}}\n"))
+    assert m.fields["driver_id"].label == "司机 ID" and m.fields["driver_id"].unit is None
+    assert m.fields["duration_min"].model_dump() == {"label": "停留时长", "unit": "分钟"}

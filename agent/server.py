@@ -216,10 +216,13 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                     "embed_url": m.ui_bridge.embed_url if m.ui_bridge.enabled else None,
                     "api_tools": len(m.api.expose) if m.api else 0,
                     "ui_tools": [{"tool": t.tool, "title": t.title or t.tool} for t in m.ui_bridge.tools],
+                    "fields": {name: spec.model_dump(exclude_none=True) for name, spec in m.fields.items()},
                 }
                 for m in platform.manifests
             ],
             "systems_meta": platform.gateway.systems_meta(),
+            # 字段显示名（R6.3）：合并后的总表；数据来自某个系统时，工作台先查该系统的 fields
+            "field_labels": platform.gateway.field_labels(),
             "presets": platform.intents.presets(),
             "load_errors": platform.gateway.load_errors(),
             "bridges": platform.hub.status(),

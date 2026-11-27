@@ -1,6 +1,6 @@
 # 系统接入规则 v1
 
-适用版本：Baton v0.3（v0.1 时名为 Agent Hub，规则本身未变；v0.2 补充了 R5.5–R5.7 和清单的 `color`、界面工具 `title` 两个可选字段；v0.3 新增第 11 节场景剧本与清单的 `playbooks` 字段、R3.7 预览版本校验、R5.8 桥接来源校验）。规则编号（R1.1 等）与代码中的校验提示一一对应；标注 **[校验]** 的规则由 `agent/manifest.py`、网关或 `python -m agent.check` 自动检查，违反时拒绝加载或拒绝注册。
+适用版本：Baton v0.3（v0.1 时名为 Agent Hub，规则本身未变；v0.2 补充了 R5.5–R5.7 和清单的 `color`、界面工具 `title` 两个可选字段；v0.3 新增第 11 节场景剧本与清单的 `playbooks` 字段、R3.7 预览版本校验、R5.8 桥接来源校验；v0.3 之后（未发布）新增 R6.3 字段显示名与清单的 `fields` 字段）。规则编号（R1.1 等）与代码中的校验提示一一对应；标注 **[校验]** 的规则由 `agent/manifest.py`、网关或 `python -m agent.check` 自动检查，违反时拒绝加载或拒绝注册。
 
 一句话：**一个系统 = 一份接入清单（manifest.yaml）+ 可选的知识包（SKILL.md）+ 可选的格式钩子（adapter_hooks.py）+ 可选的场景剧本（playbooks.yaml）**。系统后端不改代码；需要界面能力时，前端加一个 SDK 和几个处理函数。
 
@@ -75,6 +75,7 @@
 
 - **R6.1 [校验]** 每个工具的 `description` 必填，8–400 字，写清四件事：做什么、什么时候用、什么时候不用（改用哪个工具）、返回什么。参数复杂的工具在清单里加 1–3 个 `examples`。
 - **R6.2** 每个系统建议提供 `SKILL.md`（对齐 Agent Skills 格式：YAML frontmatter 含 `name`、`description`，正文写术语、典型操作套路、坑点），不超过 2000 字。被选中的系统，其知识包会进入系统提示词。
+- **R6.3 [校验]** 清单可用 `fields` 声明字段的显示名和单位：`字段名: 显示名`，或 `字段名: {label: 显示名, unit: 单位}`（显示名 1–20 字，单位 1–8 字）。工作台渲染这个系统的数据时，表头、图例用显示名代替字段名（带单位的写成“停留时长（分钟）”）；没声明的字段显示字段名本身。同名字段先按产生该数据的系统取，取不到再取清单加载顺序里第一个声明它的系统。平台自己产出的字段（`group`、`lng`、`lat`）已有显示名，不必声明。`fields` 只影响展示，不改数据，也不进模型上下文。
 
 ## 7. 坐标与单位
 
@@ -98,7 +99,7 @@
 4. 有写操作：补齐预览 / 提交成对接口，预览工具加 `pairs_with`，提交接口支持 `Idempotency-Key`；预览返回 `etag`，提交校验 `If-Match`（R3.7）。
 5. 格式对不上：写 `adapter_hooks.py` 并在清单 `hooks` 中引用。
 6. 需要界面能力：页面引入 SDK，注册工具（参考 `systems/fleet/static/map.html` 末尾），清单 `ui_bridge` 中声明白名单和 `embed_url`，并放开 iframe 嵌入。
-7. 写 `SKILL.md`。
+7. 写 `SKILL.md`；在清单 `fields` 里给会展示给用户的字段写上显示名（R6.3）。
 8. 可选：为常见任务写场景剧本 `playbooks.yaml`（第 11 节），清单里加 `playbooks: playbooks.yaml`。上线后用 `GET /api/intents/log` 看没识别到的提问，据此补触发词。用 `GET /api/intents?text=<一句提问>` 检查能否识别、参数取得对不对。
 9. 启动系统后运行 `python -m agent.check systems/<system>/manifest.yaml -v`，应为 0 个错误；再在工作区“工具”页签确认工具和描述。
 10. 在工作台用 3–5 句真实提问试跑（有剧本的场景在规则模式和模型模式各跑一遍），在工作区“审计”页签核对每次调用。
@@ -152,6 +153,10 @@ ui_bridge:
   embed_url: ${FLEET_URL:-http://localhost:8101}/map   # R5.5
   tools:                            # R5.2 白名单 + 风险等级（view | read），title 为显示名（R5.1）
     - {tool: show_result_layer, risk: view, title: 叠加结果图层}
+
+fields:                             # 可选：字段显示名（R6.3），只影响工作台展示
+  driver_id: 司机 ID                 # 简写：字段名 → 显示名
+  duration_min: {label: 停留时长, unit: 分钟}   # 带单位
 
 skill: SKILL.md                     # R6.2 知识包，相对清单路径
 playbooks: playbooks.yaml           # 可选：场景剧本，相对清单路径（第 11 节）

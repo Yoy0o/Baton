@@ -34,5 +34,11 @@ api:
       hooks:
         request: systems.dispatch.adapter_hooks:group_plan_to_body
 
+fields:                            # 字段显示名（R6.3）：确认卡片的变更清单用它做表头
+  driver_id: 司机 ID
+  name: 姓名
+  from_group: 原组
+  to_group: 新组
+
 skill: SKILL.md
 playbooks: playbooks.yaml        # 场景剧本：意图识别 + 规则模式步骤（INTEGRATION_RULES 第 11 节）

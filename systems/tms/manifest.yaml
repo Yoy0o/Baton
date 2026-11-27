@@ -18,4 +18,13 @@ api:
       examples:
         - {region: east-china, date: "2026-10-28", shift: early}
 
+fields:                            # 字段显示名（R6.3）
+  driver_id: 司机 ID
+  name: 姓名
+  shift: 班次编码
+  shift_name: 班次
+  shift_start: 上班时间
+  shift_end: 下班时间
+  skills: 技能
+
 skill: SKILL.md

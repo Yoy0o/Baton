@@ -42,6 +42,22 @@ def test_catalog_generated_from_openapi(settings, transport):
     run(body())
 
 
+def test_field_labels_prefer_the_source_system(settings, transport):
+    """字段显示名（R6.3）：同名字段先按数据所属的系统取，否则取先加载的系统声明的；平台产出的字段自带显示名。"""
+
+    async def body():
+        p = await _platform(settings, transport)
+        p.gateway.manifests["fleet"].fields["name"].label = "司机姓名"
+        assert p.gateway.field_labels()["name"] == {"label": "姓名"}  # dispatch 先加载
+        assert p.gateway.field_labels("fleet")["name"] == {"label": "司机姓名"}
+        assert p.gateway.field_labels("fleet")["from_group"] == {"label": "原组"}  # 本系统没声明的仍取总表
+        assert p.gateway.field_labels("analytics")["group"] == {"label": "组号"}
+        assert p.gateway.field_labels()["duration_min"] == {"label": "停留时长", "unit": "分钟"}
+        await p.http.aclose()
+
+    run(body())
+
+
 def test_result_refs_and_grouping(settings, transport):
     async def body():
         p = await _platform(settings, transport)

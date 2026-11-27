@@ -4,6 +4,12 @@ export type Risk = 'read' | 'view' | 'write' | 'critical';
 export type ToolKind = 'api' | 'ui' | 'builtin';
 export type Row = Record<string, unknown>;
 
+/** 字段显示名（接入规则 R6.3）：清单 fields 声明，工作台的表头、图例用它代替字段名。 */
+export interface FieldMeta {
+  label: string;
+  unit?: string;
+}
+
 export interface SystemInfo {
   system: string;
   title: string;
@@ -13,6 +19,7 @@ export interface SystemInfo {
   embed_url: string | null;
   api_tools: number;
   ui_tools: { tool: string; title: string }[];
+  fields?: Record<string, FieldMeta>;
 }
 
 export interface SystemMeta {
@@ -50,6 +57,8 @@ export interface AppConfig {
   agent_url: string;
   systems: SystemInfo[];
   systems_meta: Record<string, SystemMeta>;
+  /** 合并后的字段显示名：平台自己产出的字段 + 各系统清单声明的（同名以先加载的系统为准） */
+  field_labels?: Record<string, FieldMeta>;
   presets?: TaskPresetInfo[];
   load_errors: Record<string, string[]>;
   bridges: Bridges;

@@ -1,7 +1,7 @@
 import { CheckCircleFilled, CloseCircleFilled, ExclamationCircleFilled, LoadingOutlined, MinusCircleFilled } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useState } from 'react';
-import { useWorkbench } from '../context';
+import { systemOf, useWorkbench } from '../context';
 import { useNow } from '../hooks';
 import type { ConfirmInfo, StepStatus } from '../store';
 import { MiniTable } from './StepChain';
@@ -74,7 +74,7 @@ export function ConfirmCard({ confirm, commit }: { confirm: ConfirmInfo; commit?
       </header>
       {confirm.summary && <p className="bt-confirm-summary">{confirm.summary}</p>}
       {confirm.changes.length > 0 && (pending || confirm.state === 'approved') && (
-        <MiniTable rows={confirm.changes} columns={confirm.columns} maxHeight={pending ? 240 : 140} />
+        <MiniTable rows={confirm.changes} columns={confirm.columns} maxHeight={pending ? 240 : 140} system={systemOf(confirm.tool)} />
       )}
       <footer className="bt-confirm-foot">
         {pending ? (
