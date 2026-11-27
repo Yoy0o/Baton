@@ -15,6 +15,7 @@
 - 工作台事件新增 `view`（可重放）：`view_id`、`spec_version`、`title`、`blocks`（规范字段 + 平台算出的 `data`）、`actions`、`created_at`；`tool_call_finished` 在编排成功时带 `view_id`。
 - `GET /api/results/{id}?format=rows` 新增可选参数 `where`（JSON 数组）、`sort_by`、`descending`、`limit`，返回值新增 `total`、`matched`。
 - `GET /api/view-spec`：视图规范的机器可读版本（版本、组件目录、上限、参数 schema、示例）；`GET /api/config` 新增 `view_spec_version`。
+- 场景剧本可以编排视图（接入规则 R11.8）：用 `call: canvas__compose` 步骤，参数是一份视图规范，加载清单时按规范检查结构；规则模式因此与模型走同一条链路。`fleet` 新增场景 `stops_board`（挂车停留看板），出现在常用任务、规则模式的帮助文本和 `python -m agent.evaluate` 的场景里。剧本 `icon` 新增 `dashboard`、`bar-chart`。
 - 接入规则 R4.4：结果可被编排进视图，系统侧无需改动；字段显示名和单位（R6.3）用于视图的表头、图例和默认单位。
 
 ### 变更

@@ -21,7 +21,7 @@ agent/ Agent 服务 (FastAPI :8000)
    results.py 结果仓库(result_id)·行筛选与聚合   audit.py 审计   intent_log.py 识别记录   llm.py / rule_planner.py 模型 / 规则模式（只调剧本，不写场景）
    manifest.py 清单模型与规则校验   check.py 接入检查命令   analytics.py 带人数上限的空间分组
    evaluate.py 模型对照评测命令（规则模式的工具序列作参考）
-systems/  三个模拟业务系统 fleet:8101 · tms:8102 · dispatch:8103，各带 manifest.yaml + SKILL.md，fleet/dispatch 带 playbooks.yaml；样例数据在 _sample_data.py
+systems/  三个模拟业务系统 fleet:8101 · tms:8102 · dispatch:8103，各带 manifest.yaml（含字段显示名 fields）+ SKILL.md，fleet/dispatch 带 playbooks.yaml；样例数据在 _sample_data.py
 ```
 
 数据流要点：识别意图（规则匹配，不调模型）→ 模型（或规则模式按剧本）→ 运行时执行器 → `Gateway.call()` → provider；工具结果入结果仓库，模型只拿 `result_id`、摘要和 ≤5 条预览。场景剧本只是产出与模型相同的工具调用，不绕过网关和确认（ADR-0011）。展示有三档：系统自己的界面工具、`canvas__show`（一个结果的固定版式）、`canvas__compose`（按视图规范编排一页视图，平台从 `result_id` 算数、发 `view` 事件，ADR-0014）。
@@ -60,7 +60,7 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 | 任务 | 改哪里 |
 | --- | --- |
 | 接入新系统 | 新建 `systems/<name>/manifest.yaml`（+ `SKILL.md`、可选 `adapter_hooks.py`、可选 `playbooks.yaml`），按 INTEGRATION_RULES 第 9 节；用 `agent.check` 验证，补一条 `tests/test_scenarios.py` 风格的场景测试 |
-| 新增 / 改场景（意图） | 对应系统的 `playbooks.yaml`（INTEGRATION_RULES 第 11 节），不要在 `rule_planner.py` / `playbook.py` 里写具体场景；`tests/test_intents.py` 补识别用例，必要时补场景测试 |
+| 新增 / 改场景（意图） | 对应系统的 `playbooks.yaml`（INTEGRATION_RULES 第 11 节），不要在 `rule_planner.py` / `playbook.py` 里写具体场景；要看板、图表的场景用 `call: canvas__compose` 步骤编排视图（R11.8，参考 `stops_board`）；`tests/test_intents.py` 补识别用例，必要时补场景测试 |
 | 新增槽位类型 | `agent/slots.py` 用 `@extractor` 注册 + INTEGRATION_RULES R11.5 的类型表 + `tests/test_intents.py` |
 | 改剧本规则 / 剧本字段 | `agent/intents.py`（校验提示带 R11.x）+ INTEGRATION_RULES 第 11 节 + `tests/test_intents.py` |
 | 改编排循环 / 工具调度 / 提示词 | `runtime.py`（运行与识别）、`executor.py`（并行分批）、`prompt.py`（系统提示词）；`tests/test_scenarios.py` 覆盖规则模式和 OpenAI 兼容接口两条路径 |

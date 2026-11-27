@@ -95,6 +95,81 @@ def test_stops_and_track(settings, transport):
     asyncio.run(body())
 
 
+BOARD = "生成过去 24 小时停留超过 2 小时的挂车看板"
+
+
+def test_board_is_composed_from_the_view_spec(settings, transport):
+    """看板场景：剧本用 canvas__compose 按视图规范编排（ADR-0014）。视图是可重放的事件，数字由平台算出，答复引用的是同一批数字。"""
+
+    async def body():
+        p = Platform(settings, transport)
+        page = FakePage(p)
+        d = Driver(p)
+        events = await d.say(BOARD)
+        assert events[0]["intent"]["id"] == "stops_board"
+        assert tools_called(events) == ["fleet__search_stops", "canvas__compose"]
+        assert page.calls == []  # 只编排工作台的视图，没有去动系统页面
+        view = next(e for e in events if e["type"] == "view")
+        done = next(e for e in events if e["type"] == "tool_call_finished" and e["tool"] == "canvas__compose")
+        assert done["ok"] and done["view_id"] == view["view_id"]  # 执行过程里能从这一步打开视图
+        started = next(e for e in events if e["type"] == "tool_call_started" and e["tool"] == "canvas__compose")
+        assert started["title"] == "编排视图" and started["risk"] == "view" and started["system_title"] == "工作台画布"
+        assert view["title"] == "挂车停留看板" and [b["type"] for b in view["blocks"]] == ["stat", "chart", "chart", "map", "table"]
+        stat, share, bar, _, table = view["blocks"]
+        assert [i["value"] for i in stat["data"]["items"]][:3] == [34, 6, 600]
+        assert share["kind"] == "share" and share["width"] == "full" and bar["width"] == "half"
+        assert sum(pt["value"] for pt in bar["data"]["series"]) == 34
+        assert table["data"]["columns"][2] == {"field": "duration_min", "label": "停留时长", "unit": "分钟"}
+        # 剧本模板里的占位符按槽位渲染进了追问按钮
+        assert view["actions"] == [{"label": "叠加到车队地图", "prompt": "在地图上显示过去 24 小时停留超过 120 分钟的挂车，按客户着色"}]
+        text = final_text(events)
+        assert "涉及 6 家客户" in text and "最长停留 600 分钟" in text and "“视图”页签" in text
+        # 事件已落盘（带序号），刷新后重放出同一个视图
+        saved = [e for e in d.conv.events if e["type"] == "view"]
+        assert len(saved) == 1 and saved[0]["seq"] and saved[0]["run_id"] == events[0]["run_id"]
+
+        # 重新生成：撤掉这次运行，它编排的视图随事件一起撤掉，再生成新的一份（视图不另存，就是对话事件）
+        sess = p.runtime.find(d.conv.id)
+        assert await p.runtime.regenerate(sess, d.client_id)
+        await sess.task
+        views = [e for e in d.conv.events if e["type"] == "view"]
+        assert len(views) == 1 and views[0]["view_id"] != view["view_id"]
+
+        # 追问按钮发出的那句话照常走识别和执行（这里是叠加到车队地图）
+        events2 = await d.say(view["actions"][0]["prompt"])
+        assert events2[0]["intent"]["id"] == "stops" and page.calls[-1][0] == "show_result_layer"
+        await p.http.aclose()
+
+    asyncio.run(body())
+
+
+def test_board_through_openai_compatible_interface(settings, transport):
+    """模型模式：嵌套的视图参数经流式分块原样到达；下一轮的系统提示词列出已有视图并附上规格，供“在原视图上修改”。"""
+    planner = RulePlanner(settings)
+    seen: list[dict] = []
+
+    async def body():
+        transport.routes["llm.test:9000"] = httpx.ASGITransport(app=fake_llm_app(planner, seen))
+        settings.llm_base_url, settings.llm_model, settings.llm_api_key = "http://llm.test:9000/v1", "fake-model", "sk-test"
+        p = Platform(settings, transport)
+        d = Driver(p)
+        events = await d.say(BOARD)
+        assert tools_called(events) == ["fleet__search_stops", "canvas__compose"] and len(seen) == 3
+        view = next(e for e in events if e["type"] == "view")
+        assert len(view["blocks"]) == 5 and view["blocks"][0]["data"]["items"][0]["value"] == 34
+        compose = next(t for t in seen[0]["tools"] if t["function"]["name"] == "canvas__compose")
+        assert compose["function"]["parameters"]["required"] == ["title", "blocks"]
+        first = seen[0]["messages"][0]["content"]
+        assert "canvas__compose 编排视图" in first and "本会话已有视图（最近 3 个）：无" in first
+        await d.say("介绍一下你能做什么")
+        system = seen[-1]["messages"][0]["content"]
+        assert view["view_id"] in system and "最近一个视图的规格" in system and '"group_by": "customer"' in system
+        assert '"series"' not in system  # 只给规格，不把平台算出的数据再塞回提示词
+        await p.http.aclose()
+
+    asyncio.run(body())
+
+
 def test_missing_slot_and_unknown_request(settings, transport):
     """剧本声明了必需的参数：没给司机 ID 时先问清楚，而不是猜一个；识别不到的请求给出帮助。"""
 

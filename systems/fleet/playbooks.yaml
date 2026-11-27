@@ -1,4 +1,4 @@
-# 场景剧本：车队追踪地图台（挂车停留、轨迹回放、定位司机）
+# 场景剧本：车队追踪地图台（挂车停留地图与看板、轨迹回放、定位司机）
 # 字段与规则见 docs/INTEGRATION_RULES.md 第 11 节。
 version: 1
 
@@ -13,8 +13,8 @@ intents:
     match:
       any: [停留, 挂车]
     slots:
-      lookback_h: {type: duration, unit: h, before: [过去, 最近, 近], default: 24, description: 回看多少小时}
-      min_duration_min: {type: duration, unit: min, before: [超过, 大于, 多于], after: [以上], default: 120, description: 停留时长下限（分钟）}
+      lookback_h: &lookback {type: duration, unit: h, before: [过去, 最近, 近], default: 24, description: 回看多少小时}
+      min_duration_min: &min_duration {type: duration, unit: min, before: [超过, 大于, 多于], after: [以上], default: 120, description: 停留时长下限（分钟）}
     steps:
       - id: stops
         call: fleet__search_stops
@@ -32,6 +32,55 @@ intents:
       - 分布：{stats.summary}
       - 展示：已在{show.where}按客户着色，结果 `{stops.result_id}`。
     suggestions: ["{examples.track}", 把华东区明天早班的司机分成 5 组，每组不超过 8 人]
+
+  - id: stops_board
+    title: 挂车停留看板
+    icon: dashboard
+    description: 把停留超时的挂车编排成一页看板：指标、各客户的分布、位置和明细
+    examples:
+      - 生成过去 24 小时停留超过 2 小时的挂车看板
+    priority: 75                     # 高于“挂车停留地图”：同样提到挂车、停留，但要的是看板
+    match:
+      all: ["re:停留|挂车"]
+      any: [看板, 仪表盘, 大盘, 一览]
+    slots:
+      lookback_h: *lookback
+      min_duration_min: *min_duration
+    steps:
+      - id: stops
+        call: fleet__search_stops
+        args: {lookback_h: "{lookback_h}", min_duration_min: "{min_duration_min}"}
+        on_error: 查询停留记录失败：{error}
+      # 编排视图（docs/VIEW_SPEC.md）：只写组件、result_id 和字段名，数值由平台计算；加载清单时按规范检查结构（R11.8）
+      - id: board
+        call: canvas__compose
+        args:
+          title: 挂车停留看板
+          blocks:
+            - type: stat
+              items:
+                - {label: 停留记录, result_id: "{stops.result_id}", op: count, unit: 条}
+                - {label: 涉及客户, result_id: "{stops.result_id}", op: distinct, field: customer, unit: 家}
+                - {label: 最长停留, result_id: "{stops.result_id}", op: max, field: duration_min}
+                - {label: 平均停留, result_id: "{stops.result_id}", op: avg, field: duration_min}
+            - {type: chart, kind: share, title: 各客户停留时长构成, result_id: "{stops.result_id}", group_by: customer, value: {op: sum, field: duration_min}, width: full}
+            - {type: chart, kind: bar, title: 各客户停留数, result_id: "{stops.result_id}", group_by: customer, value: {op: count}}
+            - {type: map, title: 停留位置, result_id: "{stops.result_id}", color_by: customer}
+            - type: table
+              title: 停留明细
+              result_id: "{stops.result_id}"
+              columns: [asset_id, customer, duration_min, started_at, address]
+              sort_by: duration_min
+              descending: true
+          actions:
+            - {label: 叠加到车队地图, prompt: "在地图上显示过去 {lookback_h} 小时停留超过 {min_duration_min} 分钟的挂车，按客户着色"}
+        on_error: 看板没有编排成功：{error}
+    answer: |-
+      已把过去 {lookback_h} 小时停留超过 {min_duration_min} 分钟的挂车编排成看板，在工作区“视图”页签查看。
+
+      - 概况：{stops.summary}，涉及 {board.data.blocks.0.items.1.value} 家客户；最长停留 {board.data.blocks.0.items.2.value} 分钟，平均 {board.data.blocks.0.items.3.value} 分钟。
+      - 数据：结果 `{stops.result_id}`，看板上的数字都由它算出。
+    suggestions: ["{examples.stops}", "{examples.track}"]
 
   - id: track
     title: 轨迹回放

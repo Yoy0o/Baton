@@ -41,6 +41,7 @@ GLOBAL_NAMES = frozenset({"examples", "help", "today", "intent"})
 WRITE_LINE_NAMES = frozenset({"target", "summary", "error", "state"})
 WriteState = Literal["skipped", "preview_failed", "not_applied", "applied", "rejected", "failed"]
 ResultType = Literal["table", "feature_collection", "group_plan", "object"]
+COMPOSE_TOOL = "canvas__compose"  # 编排视图的内置工具：剧本用普通的 call 步骤调用它，参数按视图规范检查（R11.8）
 
 
 class _Strict(BaseModel):
@@ -453,6 +454,7 @@ class IntentLibrary:
 
 def validate_library(manifests: Iterable[Manifest]) -> list[str]:
     """需要看到其他清单才能检查的规则。引用的系统未接入不算错误（该意图只是不可用，check 会提醒）。"""
+    from . import viewspec
     from .providers.builtin_provider import BUILTIN_TOOLS
 
     manifests = list(manifests)
@@ -488,6 +490,8 @@ def validate_library(manifests: Iterable[Manifest]) -> list[str]:
             for s in spec.steps:
                 for name in ([s.call] if s.call else []) + (s.show.ui if s.show else []):
                     problems += [p for p in [tool_problem(f"{where} 的步骤 {s.id}", name)] if p]
+                if s.call == COMPOSE_TOOL:  # 剧本里写的视图在加载时就按视图规范检查结构，不等运行到这一步才报错
+                    problems += [f"{where} 的步骤 {s.id}：{p}（R11.8）" for p in viewspec.check_static(s.args)]
                 if s.write:
                     w = s.write
                     for name in (w.preview, w.apply):

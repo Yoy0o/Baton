@@ -42,11 +42,11 @@ def test_config_and_tools(settings, transport):
         # 字段显示名（R6.3）：系统清单声明的 + 平台自己产出的字段；带单位的原样给出
         assert fleet["fields"]["duration_min"] == {"label": "停留时长", "unit": "分钟"}
         assert cfg["field_labels"]["from_group"] == {"label": "原组"} and cfg["field_labels"]["group"] == {"label": "组号"}
-        assert [p["id"] for p in cfg["presets"]] == ["regroup", "stops", "track", "locate"]
+        assert [p["id"] for p in cfg["presets"]] == ["regroup", "stops", "stops_board", "track", "locate"]
         assert cfg["presets"][0]["prompt"].startswith("把华东区明天早班") and cfg["presets"][0]["icon"] == "team"
         # 场景剧本调试：只识别，不执行
         intents = c.get("/api/intents").json()
-        assert {i["id"] for i in intents["intents"]} >= {"regroup", "adjust", "sync", "stops", "track", "locate"}
+        assert {i["id"] for i in intents["intents"]} >= {"regroup", "adjust", "sync", "stops", "stops_board", "track", "locate"}
         assert intents["warnings"] == [] and "matches" not in intents
         probe = c.get("/api/intents", params={"text": "把北京晚班的司机分成 4 组"}).json()
         assert probe["matches"][0]["id"] == "regroup" and probe["matches"][0]["slots"]["groups"] == 4
