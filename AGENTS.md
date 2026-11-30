@@ -112,7 +112,7 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 | 组件、请求链路、事件协议、配置项 | ARCHITECTURE 对应章节（配置是第 5 节，事件是 3.5 节） |
 | 接入规则、清单字段、剧本字段 | INTEGRATION_RULES |
 | 视图组件、数据绑定规则、渲染约定 | VIEW_SPEC |
-| 启动方式、验证清单、版本边界 | README |
+| 启动方式、验证清单、版本边界 | README；逐步的本地验证步骤和预期输出在 [docs/LOCAL_VERIFICATION.md](docs/LOCAL_VERIFICATION.md)，改了样例数据、剧本或测试数量时一并核对里面的数字 |
 | 后续方向、优先级、条目状态（开始做、做完、新发现的问题） | [docs/ROADMAP.md](docs/ROADMAP.md) |
 | Agent 的工作约定本身 | 本文件 |
 

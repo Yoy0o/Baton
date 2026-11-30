@@ -63,7 +63,7 @@ LLM_API_KEY=sk-...
 
 ## 验证清单
 
-按顺序在工作台输入（新对话页的常用任务、输入 `/` 都可一键填入）。数字基于内置样例数据，首次运行时应一致。
+按顺序在工作台输入（新对话页的常用任务、输入 `/` 都可一键填入）。数字基于内置样例数据，首次运行时应一致。从安装到逐项核对的完整步骤（含命令行的接口检查、对不上时怎么办）见 [docs/LOCAL_VERIFICATION.md](docs/LOCAL_VERIFICATION.md)。
 
 | # | 操作 | 应看到 | 验证的设计点 |
 | --- | --- | --- | --- |
@@ -123,7 +123,7 @@ systems/              三个模拟业务系统，各带 manifest.yaml、SKILL.md
   tms/                  排班系统：REST API
   dispatch/             调度系统：REST API（预览 / 提交），adapter_hooks.py 格式映射示例
 tests/                测试
-docs/                 架构说明、接入规则、视图规范（VIEW_SPEC.md）、路线图（ROADMAP.md）
+docs/                 架构说明、接入规则、视图规范（VIEW_SPEC.md）、本地验证指导（LOCAL_VERIFICATION.md）、路线图（ROADMAP.md）
   adr/                  架构决策记录（为什么这样设计）
   devlog/               开发日志（每次开发任务的改动、验证、遗留问题）
 ```
