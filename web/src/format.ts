@@ -59,6 +59,19 @@ export function formatCell(v: unknown): string {
   return String(v);
 }
 
+/** 数值的固定写法（视图规范 V6.3）：千分位，最多两位小数；没有值显示为“—”，不当作 0。 */
+export function formatNumber(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—';
+  return v.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+}
+
+/** 大数的紧凑写法：十万以上写成“12.3万”“1.2亿”，其余同 formatNumber。用于指标卡和坐标轴。 */
+export function formatCompact(v: number | null | undefined): string {
+  if (v === null || v === undefined || Number.isNaN(v)) return '—';
+  if (Math.abs(v) < 100000) return formatNumber(v);
+  return new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 }).format(v);
+}
+
 export function isResultId(text: string): boolean {
   return /^res_[0-9a-f]{8}$/.test(text);
 }

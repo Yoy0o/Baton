@@ -11,10 +11,12 @@ import { ThoughtChain, type ThoughtChainItemType } from '@ant-design/x';
 import { Table, Tag } from 'antd';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { Row } from '../api';
+import { useFieldLabel } from '../context';
 import { KIND_LABEL, RISK_LABEL, formatCell, formatDuration } from '../format';
 import type { Run, StepStatus, ToolStep } from '../store';
 import { Markdown } from './Markdown';
 import { LinkedText, ResultChip } from './ResultChip';
+import { ViewLink } from './ViewChip';
 
 const STATUS_ICON: Record<StepStatus, React.ReactNode> = {
   running: <LoadingOutlined />,
@@ -61,20 +63,9 @@ export function RouteDots({ steps, max = 14 }: { steps: ToolStep[]; max?: number
   );
 }
 
-export const FIELD_LABELS: Record<string, string> = {
-  driver_id: '司机 ID',
-  name: '姓名',
-  from_group: '原组',
-  to_group: '新组',
-  group: '组号',
-  customer: '客户',
-  asset_id: '资产',
-  duration_min: '停留（分钟）',
-  lng: '经度',
-  lat: '纬度',
-};
-
-export function MiniTable({ rows, columns, maxHeight = 220 }: { rows: Row[]; columns?: string[]; maxHeight?: number }) {
+/** 小表格：步骤的预览行、确认卡片的变更清单。system 是数据来自的系统，用来查字段显示名（R6.3）。 */
+export function MiniTable({ rows, columns, maxHeight = 220, system }: { rows: Row[]; columns?: string[]; maxHeight?: number; system?: string }) {
+  const fieldLabel = useFieldLabel();
   const cols = columns?.length ? columns : [...new Set(rows.slice(0, 30).flatMap((r) => Object.keys(r)))];
   return (
     <Table
@@ -87,7 +78,7 @@ export function MiniTable({ rows, columns, maxHeight = 220 }: { rows: Row[]; col
       columns={cols.map((c) => ({
         key: c,
         dataIndex: c,
-        title: FIELD_LABELS[c] || c,
+        title: fieldLabel(c, system),
         render: (v: unknown) => formatCell(v),
         ellipsis: true,
       }))}
@@ -120,12 +111,12 @@ function StepDetails({ step }: { step: ToolStep }) {
       {step.changes && step.changes.length > 0 ? (
         <>
           <div className="bt-detail-label">变更清单（{step.changes.length} 条，预览未落库）</div>
-          <MiniTable rows={step.changes} columns={step.columns} />
+          <MiniTable rows={step.changes} columns={step.columns} system={step.system} />
         </>
       ) : step.preview && step.preview.length > 0 ? (
         <>
           <div className="bt-detail-label">预览前 {step.preview.length} 行{step.total ? `，共 ${step.total} 行` : ''}</div>
-          <MiniTable rows={step.preview} />
+          <MiniTable rows={step.preview} system={step.system} />
         </>
       ) : null}
     </div>
@@ -154,6 +145,7 @@ function describe(step: ToolStep): React.ReactNode {
             <LinkedText text={step.summary || ''} />
           </span>
           {step.resultId && !step.summary?.includes(step.resultId) && <ResultChip id={step.resultId} type={step.resultType} />}
+          {step.viewId && <ViewLink viewId={step.viewId} />}
         </span>
       );
   }

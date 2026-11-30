@@ -27,9 +27,9 @@ from fastapi import (
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from . import __version__
+from . import __version__, viewspec
 from .audit import AuditLog
 from .config import ROOT, Settings
 from .contracts import ToolError, for_model
@@ -42,12 +42,13 @@ from .manifest import load_manifests
 from .playbook import describe
 from .providers import CallContext
 from .providers.bridge_provider import BridgeHub
-from .results import ResultStore, geojson_of, rows_of
+from .results import MAX_ROWS, ResultStore, filter_rows, geojson_of, require_fields, rows_of, sort_rows
 from .runtime import AgentRuntime
 
 log = logging.getLogger("agent.server")
 _CLIENT_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 _TEXT_LIMIT = 4000
+_WHERE = TypeAdapter(viewspec.Where)
 
 
 class Platform:
@@ -216,10 +217,14 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
                     "embed_url": m.ui_bridge.embed_url if m.ui_bridge.enabled else None,
                     "api_tools": len(m.api.expose) if m.api else 0,
                     "ui_tools": [{"tool": t.tool, "title": t.title or t.tool} for t in m.ui_bridge.tools],
+                    "fields": {name: spec.model_dump(exclude_none=True) for name, spec in m.fields.items()},
                 }
                 for m in platform.manifests
             ],
             "systems_meta": platform.gateway.systems_meta(),
+            # 字段显示名（R6.3）：合并后的总表；数据来自某个系统时，工作台先查该系统的 fields
+            "field_labels": platform.gateway.field_labels(),
+            "view_spec_version": viewspec.VIEW_SPEC_VERSION,
             "presets": platform.intents.presets(),
             "load_errors": platform.gateway.load_errors(),
             "bridges": platform.hub.status(),
@@ -269,16 +274,38 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         }
 
     @app.get("/api/results/{result_id}")
-    async def get_result(result_id: str, format: str = Query("full", pattern="^(full|geojson|rows)$")) -> JSONResponse:
+    async def get_result(
+        result_id: str,
+        format: str = Query("full", pattern="^(full|geojson|rows)$"),
+        where: str = Query("", max_length=2000),
+        sort_by: str = Query("", max_length=60),
+        descending: bool = Query(False),
+        limit: int = Query(0, ge=0, le=MAX_ROWS),
+    ) -> JSONResponse:
+        """读取一个结果。format=rows 时可带筛选、排序、行数上限：视图里的表格和点位图按它读数据（VIEW_SPEC V3.5），
+        筛选语义与编排视图时平台算指标用的是同一份实现（results.filter_rows）。"""
         try:
             res = platform.store.get(result_id, owner=user)
             if format == "geojson":
                 return JSONResponse(geojson_of(res))
             if format == "rows":
-                return JSONResponse({"rows": rows_of(res)})
+                rows = rows_of(res)
+                total = len(rows)
+                conditions = _parse_where(where)
+                require_fields(res, rows, [sort_by, *(c["field"] for c in conditions)])
+                rows = filter_rows(rows, conditions)
+                matched = len(rows)
+                if sort_by:
+                    rows = sort_rows(rows, sort_by, descending)
+                return JSONResponse({"rows": rows[:limit] if limit else rows, "total": total, "matched": matched})
         except ToolError as e:
             raise HTTPException(status_code=404 if e.code == "RESULT_NOT_FOUND" else 400, detail=e.message) from e
         return JSONResponse({**res.meta(), "data": res.data, "rows": rows_of(res)[:2000]})
+
+    @app.get("/api/view-spec")
+    async def view_spec() -> dict[str, Any]:
+        """视图规范的机器可读版本：Agent 编排界面时能用的组件、聚合、上限和参数 schema（docs/VIEW_SPEC.md）。"""
+        return viewspec.catalog()
 
     @app.get("/api/audit")
     async def audit(limit: int = Query(100, ge=1, le=500), conversation_id: str = Query("", max_length=64)) -> dict[str, Any]:
@@ -467,6 +494,16 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         return JSONResponse(_rpc_error(rid, -32601, f"Method not found: {method}"))
 
     return app
+
+
+def _parse_where(text: str) -> list[dict[str, Any]]:
+    """行查询的筛选条件（JSON 数组，格式同视图规范 V3.4）。写错时按 400 返回原因。"""
+    if not text:
+        return []
+    try:
+        return [c.model_dump() for c in _WHERE.validate_json(text)]
+    except ValidationError as e:
+        raise ToolError("INVALID_WHERE", "筛选条件不符合规范：" + "；".join(viewspec.explain(e, prefix=("where",)))) from None
 
 
 def _mount_workbench(app: FastAPI, settings: Settings) -> None:

@@ -3,10 +3,9 @@ import { Alert, App as AntApp, Button, Dropdown, Empty, Select, Skeleton, Table,
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { api, resultGeoJsonUrl, type ResultFull, type Row } from '../api';
 import { copyText } from '../clipboard';
-import { bridgeTools, useWorkbench, type OpenResultArgs } from '../context';
+import { bridgeTools, systemOf, useFieldLabel, useWorkbench, type OpenResultArgs } from '../context';
 import { download, formatCell, formatDateTime, toCsv } from '../format';
 import { categoricalFields, colorMap, PointMap, pointsOf } from './PointMap';
-import { FIELD_LABELS } from './StepChain';
 
 export interface ResultListItem {
   resultId: string;
@@ -51,6 +50,7 @@ interface ResultsPanelProps {
 export function ResultsPanel({ items, selected, onSelect, onShowInSystem }: ResultsPanelProps) {
   const { config, clientId, conversationId, bridges } = useWorkbench();
   const { message } = AntApp.useApp();
+  const fieldLabel = useFieldLabel();
   const current = selected ?? (items.length ? { resultId: items[items.length - 1].resultId } : null);
   const resultId = current?.resultId ?? null;
   const [result, setResult] = useState<ResultFull | null>(null);
@@ -85,6 +85,7 @@ export function ResultsPanel({ items, selected, onSelect, onShowInSystem }: Resu
   }, [resultId, attempt]);
 
   const rows = result?.rows ?? [];
+  const source = systemOf(result?.source?.tool); // 结果来自哪个系统：字段显示名先查它的清单
   const points = useMemo(() => pointsOf(rows), [rows]);
   const fields = useMemo(() => (result?.fields.length ? result.fields : [...new Set(rows.slice(0, 50).flatMap((r) => Object.keys(r)))]), [result, rows]);
   const colorFields = useMemo(() => categoricalFields(rows.slice(0, 500), fields), [rows, fields]);
@@ -262,7 +263,7 @@ export function ResultsPanel({ items, selected, onSelect, onShowInSystem }: Resu
                     size="small"
                     value={colorBy ?? '__none__'}
                     onChange={(v) => setColorBy(v === '__none__' ? null : v)}
-                    options={[{ value: '__none__', label: '不着色' }, ...colorFields.map((f) => ({ value: f, label: `按${FIELD_LABELS[f] || f}着色` }))]}
+                    options={[{ value: '__none__', label: '不着色' }, ...colorFields.map((f) => ({ value: f, label: `按${fieldLabel(f, source)}着色` }))]}
                     popupMatchSelectWidth={false}
                     aria-label="着色字段"
                   />
@@ -324,7 +325,7 @@ export function ResultsPanel({ items, selected, onSelect, onShowInSystem }: Resu
               columns={fields.map((f) => ({
                 key: f,
                 dataIndex: f,
-                title: FIELD_LABELS[f] || f,
+                title: fieldLabel(f, source),
                 ellipsis: true,
                 render: (v: unknown) => formatCell(v),
               }))}

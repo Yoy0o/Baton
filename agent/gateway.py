@@ -22,7 +22,7 @@ from jsonschema import Draft202012Validator
 
 from .audit import AuditLog
 from .config import Settings
-from .contracts import BUILTIN_SYSTEMS, ToolError, ToolSpec, error_envelope, ok_envelope
+from .contracts import BUILTIN_SYSTEMS, PLATFORM_FIELDS, ToolError, ToolSpec, error_envelope, ok_envelope
 from .manifest import Manifest
 from .providers import CallContext, CallOutcome
 from .providers.bridge_provider import BridgeHub
@@ -78,7 +78,7 @@ class Gateway:
         self.audit = audit
         self.http = http
         self.apis = {m.system: OpenAPIProvider(m, http, store, settings.http_timeout_s) for m in manifests if m.api}
-        self.builtin = BuiltinProvider(store)
+        self.builtin = BuiltinProvider(store, self.field_labels)  # 编排视图时按清单取字段显示名（R6.3）
         self.confirms: dict[str, PendingConfirm] = {}
         self._validators: dict[str, Draft202012Validator] = {}
         self._colors = {}
@@ -101,6 +101,21 @@ class Gateway:
         for s, title in BUILTIN_SYSTEMS.items():
             meta[s] = {"title": title, "ui_title": title, "color": PLATFORM_COLOR, "builtin": True}
         return meta
+
+    def field_labels(self, system: str | None = None) -> dict[str, dict[str, Any]]:
+        """字段显示名（R6.3）：字段名 → {label, unit?}。
+
+        给了 system 时先取该系统清单声明的；其余按“平台自己产出的字段 → 各系统清单（加载顺序，先声明的优先）”合并。
+        同一个字段名在不同系统里意思可能不同（name 是姓名还是组名），所以调用方知道数据来自哪个系统时应当传 system。
+        """
+        merged: dict[str, dict[str, Any]] = {k: {"label": v} for k, v in PLATFORM_FIELDS.items()}
+        for m in self.manifests.values():
+            for name, spec in m.fields.items():
+                merged.setdefault(name, spec.model_dump(exclude_none=True))
+        own = self.manifests.get(system or "")
+        if own is not None:
+            merged.update({name: spec.model_dump(exclude_none=True) for name, spec in own.fields.items()})
+        return merged
 
     def describe(self, spec: ToolSpec) -> dict[str, Any]:
         """工作台展示一个工具所需的信息。"""

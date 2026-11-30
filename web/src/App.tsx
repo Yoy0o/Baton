@@ -10,7 +10,7 @@ import { sysTab, Workspace } from './components/Workspace';
 import { WorkbenchContext, type OpenResultArgs, type WorkbenchContextValue } from './context';
 import { useLocalStorage, useMediaQuery } from './hooks';
 import { AgentSocket, getClientId, workbenchSocketUrl } from './socket';
-import { DRAFT, resultsOf, viewsReducer, type Views } from './store';
+import { DRAFT, resultsOf, viewsOf, viewsReducer, type Views } from './store';
 import { buildTheme, cssVars } from './theme';
 
 const LOCALE = { ...xZhCN, ...zhCN };
@@ -61,6 +61,7 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
   const [conn, setConn] = useState<Conn>('connecting');
   const [allBridges, setAllBridges] = useState<Bridges>({});
   const [selected, setSelected] = useState<OpenResultArgs | null>(null);
+  const [selectedView, setSelectedView] = useState<string | null>(null); // 空 = 最新的视图
 
   const wide = useMediaQuery('(min-width: 1100px)');
   const desktop = useMediaQuery('(min-width: 860px)');
@@ -71,6 +72,7 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
   const [sidebarOpen, setSidebarOpen] = useLocalStorage('baton.sidebar', true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [resultsDot, setResultsDot] = useState(false);
+  const [viewsDot, setViewsDot] = useState(false);
   const [wsDot, setWsDot] = useState(false);
   const [auditTick, setAuditTick] = useState(0);
   const [resizing, setResizing] = useState(false);
@@ -172,6 +174,8 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
     } else {
       setSelected(null);
       setResultsDot(false);
+      setSelectedView(null);
+      setViewsDot(false);
     }
     if (!activeId) return;
     socketRef.current?.send({ type: 'open', conversation_id: activeId });
@@ -182,6 +186,7 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
   const reveal = (tab: string) => {
     setWsTab(tab);
     if (tab === 'results') setResultsDot(false);
+    if (tab === 'views') setViewsDot(false);
     if (wideRef.current) setDockOpen(true);
     else setWsDot(true); // 小屏不自动盖住对话，只在按钮上提示
   };
@@ -323,6 +328,13 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
           setResultsDot(true);
         } else reveal('results');
         break;
+      case 'view':
+        // Agent 编排（或更新）了一个视图：与 render 同一条规则——这一轮操作了系统页面时不抢页签，只亮提示点
+        if (!isActive) break;
+        setSelectedView(String(e.view_id));
+        if (uiRunRef.current === e.run_id) setViewsDot(true);
+        else reveal('views');
+        break;
     }
   };
 
@@ -403,6 +415,18 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
     [],
   );
 
+  const openView = useCallback(
+    (viewId: string) => {
+      setSelectedView(viewId);
+      setWsTab('views');
+      setViewsDot(false);
+      if (wideRef.current) setDockOpen(true);
+      else setOverlayOpen(true);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   const newChat = useCallback(() => {
     setDrawerOpen(false);
     if (!draftPendingRef.current) dispatch({ type: 'remove', id: DRAFT });
@@ -467,6 +491,7 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
   const running = Boolean(view?.runs.some((r) => r.status === 'running'));
   const feedback = view?.feedback ?? NO_FEEDBACK;
   const results = useMemo(() => resultsOf(view), [view]);
+  const composed = useMemo(() => viewsOf(view), [view]);
   const activeMeta = conversations.find((c) => c.id === activeId);
   const title = activeId ? activeMeta?.title || '对话' : '新对话';
   const appName = config?.app.name || 'Baton';
@@ -486,12 +511,13 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
       running,
       feedback,
       openResult,
+      openView,
       send,
       regenerate,
       decide,
       setFeedback,
     }),
-    [config, clientId, activeId, bridges, running, feedback, openResult, send, regenerate, decide, setFeedback],
+    [config, clientId, activeId, bridges, running, feedback, openResult, openView, send, regenerate, decide, setFeedback],
   );
 
   // ------------------------------------------------------------------ 工作区宽度
@@ -633,12 +659,17 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
             onTab={(key) => {
               setWsTab(key);
               if (key === 'results') setResultsDot(false);
+              if (key === 'views') setViewsDot(false);
             }}
             onClose={() => (wide ? setDockOpen(false) : setOverlayOpen(false))}
             results={results}
             selected={selected}
             onSelectResult={setSelected}
             resultsDot={resultsDot}
+            views={composed}
+            selectedView={selectedView}
+            onSelectView={setSelectedView}
+            viewsDot={viewsDot}
             refreshKey={`${activeId}:${auditTick}:${Object.values(bridges).flat().length}`}
           />
         </aside>

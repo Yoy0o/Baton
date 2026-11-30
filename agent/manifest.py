@@ -108,6 +108,13 @@ class UiBridgeSection(_Strict):
     tools: list[UiTool] = Field(default_factory=list)  # 允许页面注册的界面工具白名单
 
 
+class FieldSpec(_Strict):
+    """字段显示名（R6.3）：平台渲染表头、图例时用它代替字段名；unit 是数值的单位。"""
+
+    label: str = Field(min_length=1, max_length=20)
+    unit: str | None = Field(default=None, min_length=1, max_length=8)
+
+
 class AuthSection(_Strict):
     mode: Literal["none", "static_bearer", "token_exchange"] = "none"
     token_env: str | None = None
@@ -129,6 +136,8 @@ class Manifest(_Strict):
     ui_bridge: UiBridgeSection = Field(default_factory=UiBridgeSection)
     skill: str | None = None  # 知识包 SKILL.md 路径（相对清单）
     playbooks: str | None = None  # 场景剧本 playbooks.yaml 路径（相对清单），见 INTEGRATION_RULES 第 11 节
+    # 字段显示名（R6.3）：字段名 → 显示名，或 {label, unit}。只影响展示，不改数据
+    fields: dict[str, FieldSpec] = Field(default_factory=dict)
 
     path: Path | None = Field(default=None, exclude=True)
     skill_text: str = Field(default="", exclude=True)
@@ -147,6 +156,27 @@ class Manifest(_Strict):
         if v is not None and not re.match(r"^#[0-9A-Fa-f]{6}$", v):
             raise ValueError(f"color {v!r} 须为 #RRGGBB 格式")
         return v
+
+    @field_validator("fields", mode="before")
+    @classmethod
+    def _fields(cls, v: Any) -> Any:
+        """允许简写 `字段名: 显示名`；字段名须是非空字符串。"""
+        if not isinstance(v, dict):
+            return v
+        out: dict[str, Any] = {}
+        for name, spec in v.items():
+            if not isinstance(name, str) or not name.strip() or len(name) > 60:
+                raise ValueError(f"fields 的字段名 {name!r} 须为 1–60 个字符的字符串（R6.3）")
+            if isinstance(spec, str):
+                spec = {"label": spec}
+            if isinstance(spec, dict):
+                label, unit = spec.get("label"), spec.get("unit")
+                if not (isinstance(label, str) and 1 <= len(label) <= 20):
+                    raise ValueError(f"fields.{name} 的显示名 label 须为 1–20 个字（R6.3）")
+                if unit is not None and not (isinstance(unit, str) and 1 <= len(unit) <= 8):
+                    raise ValueError(f"fields.{name} 的单位 unit 须为 1–8 个字（R6.3）")
+            out[name] = spec
+        return out
 
     @field_validator("crs")
     @classmethod

@@ -1,0 +1,176 @@
+# 本地验证指导
+
+在自己的机器上把 Baton 跑起来、确认它按预期工作的步骤。分三层，从快到慢：自动检查（几十秒）→ 接口检查（命令行，几分钟）→ 工作台检查（浏览器）。改了代码要提交时，再看最后的“提交前”。
+
+数字都基于内置样例数据，首次运行应当一致。相关文档：产品说明和完整的验证清单在 [README](../README.md)，视图规范在 [VIEW_SPEC](VIEW_SPEC.md)，接入规则在 [INTEGRATION_RULES](INTEGRATION_RULES.md)。
+
+## 0. 准备
+
+| 需要 | 版本 | 说明 |
+| --- | --- | --- |
+| Python | 3.10 及以上 | Windows 下 `python` 可能是商店占位符，用 `py` 代替 |
+| Node.js | 20.19 或 22.12 及以上 | 只有改前端、或要重建 `web/dist` 时需要；仓库里已带构建好的 `web/dist` |
+| 端口 | 8000、8101、8102、8103 空闲 | Agent 服务和三个模拟系统 |
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+```
+
+不需要模型密钥：没配置 `LLM_*` 时是**规则模式**，按各系统的场景剧本执行，走的链路与真实模型相同。下面第 1–3 节全部可以在规则模式下完成；模型模式见第 4 节。
+
+## 1. 自动检查
+
+不占端口、不需要启动任何服务。
+
+```bash
+python -m pytest -q      # 应为 150 passed
+ruff check .             # 应为 All checks passed!
+```
+
+改了前端或想确认构建产物与源码一致：
+
+```bash
+cd web && npm ci && npm run build && cd ..
+git status --porcelain -- web/dist    # 没有输出 = 一致
+```
+
+## 2. 启动与接口检查
+
+```bash
+python run.py            # 启动三个模拟系统和 Agent 服务；Ctrl+C 退出
+```
+
+另开一个终端：
+
+```bash
+# 2.1 配置：版本、模式、视图规范版本，load_errors 应为空
+curl -s localhost:8000/api/config | python -c "import sys,json; c=json.load(sys.stdin); print(c['version'], c['mode'], c['view_spec_version'], c['load_errors'])"
+# → 0.3.0 rule 1 {}
+
+# 2.2 接入清单：3 个系统，0 个错误，0 个提醒；列出 7 个场景
+python -m agent.check
+
+# 2.3 视图规范的机器可读版本
+curl -s localhost:8000/api/view-spec | python -c "import sys,json; s=json.load(sys.stdin); print(s['version'], [b['type'] for b in s['blocks']])"
+# → 1 ['text', 'stat', 'chart', 'table', 'map']
+
+# 2.4 识别（只识别不执行）：应命中 stops_board，取出 lookback_h=24、min_duration_min=120
+curl -s -G localhost:8000/api/intents --data-urlencode "text=生成过去 24 小时停留超过 2 小时的挂车看板" | python -c "import sys,json; print([(m['id'], m['slots']) for m in json.load(sys.stdin)['matches']])"
+```
+
+下面三步检查“数据只按引用绑定、筛选在服务端做、写错会被打回”。先经调试端点查一份数据，记下结果编号：
+
+```bash
+RID=$(curl -s -X POST localhost:8000/mcp -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"fleet__search_stops","arguments":{"lookback_h":24,"min_duration_min":120}}}' \
+  | python -c "import sys,json; print(json.load(sys.stdin)['result']['structuredContent']['result_id'])")
+echo $RID    # res_ 开头
+
+# 2.5 行查询：筛选、排序、行数上限（视图里的表格和点位图就是这样读数据的）
+curl -s -G "localhost:8000/api/results/$RID" --data-urlencode "format=rows" \
+  --data-urlencode 'where=[{"field":"customer","op":"eq","value":"顺达快运"}]' \
+  --data-urlencode "sort_by=duration_min" --data-urlencode "descending=true" --data-urlencode "limit=3" \
+  | python -c "import sys,json; d=json.load(sys.stdin); print(d['total'], d['matched'], len(d['rows']))"
+# → 34 10 3
+
+# 2.6 写错的视图被打回：字段不存在，提示里有规则编号和可用字段
+curl -s -X POST localhost:8000/mcp -H 'content-type: application/json' \
+  -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"canvas__compose\",\"arguments\":{\"title\":\"看板\",\"blocks\":[{\"type\":\"table\",\"result_id\":\"$RID\",\"columns\":[\"trailer_no\"]}]}}}" \
+  | python -c "import sys,json; d=json.load(sys.stdin)['result']['structuredContent']; print(d['error_code'], d['message'], '|', d['fix_hint'])"
+# → FIELD_NOT_FOUND blocks[0]（table）：结果 res_… 没有字段 trailer_no（V3.2） | 可用字段：asset_id, customer, started_at, duration_min, address, lng, lat
+
+# 2.7 写对的视图：调试端点没有工作台，校验和绑定通过后返回 NO_WORKBENCH（要看到画面请走第 3 节）
+curl -s -X POST localhost:8000/mcp -H 'content-type: application/json' \
+  -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"canvas__compose\",\"arguments\":{\"title\":\"看板\",\"blocks\":[{\"type\":\"table\",\"result_id\":\"$RID\"}]}}}" \
+  | python -c "import sys,json; print(json.load(sys.stdin)['result']['structuredContent']['error_code'])"
+# → NO_WORKBENCH
+```
+
+Windows 的 PowerShell 里引号转义不同，这一节建议在 Git Bash 或 WSL 里执行。
+
+## 3. 工作台检查
+
+浏览器打开 <http://localhost:8000>。右侧工作区“车队地图”页签上的圆点变成实心，说明地图页面已接入。
+
+### 3.1 Agent 编排视图
+
+新对话里输入（或在新对话页点常用任务“挂车停留看板”）：
+
+> 生成过去 24 小时停留超过 2 小时的挂车看板
+
+| 看哪里 | 应看到 |
+| --- | --- |
+| 回复顶部 | “识别为 挂车停留看板 · 车队追踪地图台” |
+| 执行过程 | 2 步：查询资产停留记录（车队追踪地图台）→ 编排视图（工作台画布）；展开后第二步带“视图”入口 |
+| 对话 | 一张视图卡片“挂车停留看板 · 视图 · 5 个组件”；答复里写着 34 条、6 家客户、最长 600 分钟、平均 331.76 分钟 |
+| 工作区 | 自动切到“视图”页签 |
+| 指标 | 停留记录 34 条、涉及客户 6 家、最长停留 600 分钟、平均停留 331.76 分钟 |
+| 各客户停留时长构成 | 一条分成 6 段的分段条（不是饼图），段上写占比，图例写名称和分钟数，最大的是顺达快运 27% |
+| 各客户停留数 | 6 条水平条，从大到小，顺达快运 10 最多；鼠标悬停有读数；右上角按钮可切到表格 |
+| 停留位置 | 34 个点，按客户着色，图例里每个客户的颜色与分段条一致 |
+| 停留明细 | 表头是“资产 / 客户 / 停留时长（分钟）/ 开始停留 / 地址”（中文名来自清单 `fields`），按停留时长从大到小，共 34 行、每页 10 行 |
+| 视图底部 | “接下来”后面有按钮“叠加到车队地图” |
+
+再做三件事：
+
+1. 点任意组件右上角的结果编号 → 切到“结果”页签，看到原始数据。
+2. 点“叠加到车队地图” → 对话里多出一句“在地图上显示过去 24 小时停留超过 120 分钟的挂车，按客户着色”，工作区切到车队地图并叠加 34 个点。
+3. 刷新页面 → 回到同一个对话，点视图卡片，“视图”页签里的内容与刷新前一致（视图是可重放的事件）。
+
+### 3.2 原有流程没被影响
+
+按 [README 的验证清单](../README.md#验证清单)第 1–10 条走一遍。至少做第 1 条：
+
+> 把华东区明天早班的司机按当前位置重新分成 5 组，每组不超过 8 人，先给我看地图和名单，确认后同步到调度系统
+
+应出现确认卡片，表头为“司机 ID / 姓名 / 原组 / 新组”，36 人换组；工作区停留在车队地图（这一轮操作了系统页面，“结果”页签只亮提示点）；点“取消”则不提交。提交过的话，用下面的命令恢复调度系统的初始分组：
+
+```bash
+curl -s -X POST localhost:8103/api/_reset
+```
+
+### 3.3 界面在不同条件下
+
+- 左下角切换深色主题：视图里的图表、点位颜色随主题换档，文字清晰。
+- 把工作区拖窄：半行的组件并成一行一个。
+- 把浏览器窗口缩到 1100px 以下：工作区变成浮层、不会自动弹出；点对话里的视图卡片打开。
+
+## 4. 模型模式（需要密钥）
+
+规则模式只认识剧本里声明的说法。要验证“Agent 按任意要求自己编排”，需要接一个支持 function calling 的 OpenAI 兼容模型：复制 `.env.example` 为 `.env`，填 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`，重启 `python run.py`。`/api/config` 的 `mode` 应变为 `llm`。
+
+先跑对照评测（确认卡片默认自动取消，不改业务系统）：
+
+```bash
+python -m agent.evaluate     # regroup、stops、stops_board 应通过；track、locate 需要系统页面，标为未评测
+```
+
+然后在工作台试这些没有剧本的说法，各开一个新对话：
+
+| 说法 | 应看到 | 检查的点 |
+| --- | --- | --- |
+| 查一下华东区明天早班的排班，按技能画个分布图，旁边放名单 | 一个视图：条形图（技能，一位司机多项技能各计一次）+ 表格 | 自由编排；多值字段的分组 |
+| 过去 48 小时停留超过 1 小时的挂车，各客户占比画个饼图 | 占比画成分段条；类别多于 6 个时其余合并为“其他” | 图表按用途选型；上限 |
+| （接上一条）把占比换成按次数，再加一个超过 4 小时的数量 | 同一个视图被更新，“视图”页签的数量不增加 | 带 `view_id` 更新 |
+| 在车队地图上显示这些挂车 | 用的是车队地图的界面工具，不是画布 | 三档展示的选择 |
+
+每次都展开执行过程看一眼：`canvas__compose` 如果先失败再成功，失败那一步会写明规则编号（如 V3.2）和修正提示，这是正常的自我修正；同一份错误反复提交会被 `REPEATED_CALL` 拦住。答复里的数字应与视图上的一致。
+
+这一节的结果目前没有记录：真实模型下还没有人跑过（见 [ROADMAP](ROADMAP.md) P1-3、P1-7）。跑完请把模型名、评测输出和上表的观察记进开发日志。
+
+## 5. 对不上时
+
+| 现象 | 多半是 |
+| --- | --- |
+| `python run.py` 报端口被占用，或 `/api/config` 的内容像旧版本 | 上一次的进程没退干净。启动器退出后四个 uvicorn 子进程可能还在，按端口找到进程结束掉再启动 |
+| 工作台一直显示断线 | 不是用 `http://localhost:8000` 打开的：把 `AGENT_PUBLIC_URL` 改成实际地址；用 `npm run dev` 时把 `http://localhost:5173` 加进 `AGENT_ALLOWED_ORIGINS` |
+| 打开 `/workbench/` 提示前端尚未构建 | `web/dist` 不在：`cd web && npm ci && npm run build` |
+| 页面和源码对不上（改了前端没生效） | 没重建 `web/dist`，或浏览器缓存：重建后强制刷新 |
+| “车队地图”页签的圆点一直是空心 | 模拟系统没起来（看 `python run.py` 的输出），或地址不是本机默认值 |
+| 视图里的表格、点位图显示“数据读不到了” | 结果默认只保存 24 小时；让 Agent 重新查询并编排。指标和图表是编排时算好的，不受影响 |
+| 数字与本文不一致 | 样例数据或剧本被改过（`systems/_sample_data.py`、`systems/*/playbooks.yaml`）；调度系统被提交过分组时先执行 `/api/_reset` |
+| 想从头再来 | 停掉服务，删除 `data/` 目录（对话、结果、审计都在里面，已被 git 忽略） |
+
+## 6. 提交前
+
+按 [AGENTS.md](../AGENTS.md)“完成前检查”：`python -m pytest -q`、`ruff check .`；改了 `web/src/` 要 `npm run build` 并把 `web/dist` 一起提交；改了清单或剧本要在系统启动后跑 `python -m agent.check -v`；结果写进开发日志的“验证”一节，没跑的写明没跑。

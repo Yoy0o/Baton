@@ -95,7 +95,7 @@ export function ChatView(props: ChatViewProps) {
         <div className="bt-chat-tools">
           <ModeTag />
           <SystemsButton />
-          <Tooltip title={workspaceOpen ? '收起工作区' : workspaceDot ? '工作区有新内容' : '打开工作区（系统页面、结果、工具、审计）'}>
+          <Tooltip title={workspaceOpen ? '收起工作区' : workspaceDot ? '工作区有新内容' : '打开工作区（系统页面、视图、结果、工具、审计）'}>
             <Badge dot={workspaceDot && !workspaceOpen} offset={[-4, 4]}>
               <Button
                 type="text"

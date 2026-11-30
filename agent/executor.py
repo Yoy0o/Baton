@@ -20,7 +20,7 @@ from .providers import CallContext
 # tool_call_finished 事件从信封里带出的字段（工作台展示用）
 _FINISHED_KEYS = (
     "ok", "summary", "error_code", "message", "fix_hint", "result_id", "result_type",
-    "total", "preview", "fields", "changes", "columns", "confirm_token",
+    "total", "preview", "fields", "changes", "columns", "confirm_token", "view_id",
 )
 _PARALLEL_RISKS = ("read", "view")
 

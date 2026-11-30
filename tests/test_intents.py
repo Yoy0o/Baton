@@ -66,6 +66,8 @@ def test_slot_extractors(spec, text, expected):
         ("把 D0012 换到第 3 组，然后同步到调度系统", "adjust", {"pins": [{"id": "D0012", "group": 3}], "sync": True}),
         ("同步到调度系统", "sync", {}),
         ("在地图上显示过去 24 小时停留超过 2 小时的挂车，按客户着色", "stops", {"lookback_h": 24, "min_duration_min": 120}),
+        # 同样提到挂车、停留，要的是看板：优先级更高的看板场景排在前面
+        ("生成过去 48 小时停留超过 3 小时的挂车看板", "stops_board", {"lookback_h": 48, "min_duration_min": 180}),
         ("回放司机 D0012 今天的轨迹", "track", {"driver": "D0012", "date": "2026-11-03"}),
         ("在地图上定位 D0012", "locate", {"driver": "D0012"}),
     ],
@@ -107,7 +109,7 @@ def test_help_and_presets(library):
     assert "规则模式" in help_text and "回放司机 D0012 今天的轨迹" in help_text
     presets = library.presets()
     # 只列可单独发起的场景（微调、同步依赖已有方案），按清单加载顺序
-    assert [p["id"] for p in presets] == ["regroup", "stops", "track", "locate"]
+    assert [p["id"] for p in presets] == ["regroup", "stops", "stops_board", "track", "locate"]
     assert presets[0]["systems"][0] == "tms" and "dispatch" in presets[0]["systems"]
 
 
@@ -204,6 +206,32 @@ def test_playbook_rule_violations(tmp_path, change, rule):
     with pytest.raises(ManifestError) as e:
         load_manifest(_write(tmp_path, GOOD_INTENT.replace(old, new)))
     assert rule in str(e.value)
+
+
+COMPOSE_STEP = """
+    - id: board
+      call: canvas__compose
+      args:
+        title: "{obj} 概览"
+        blocks:
+          - {type: stat, items: [{label: 记录数, result_id: "{found.result_id}", op: count}]}
+          - {type: chart, kind: bar, result_id: "{found.result_id}", group_by: owner}
+"""
+
+
+def test_playbook_composed_view_is_checked_at_load(tmp_path):
+    """剧本里用 canvas__compose 编排的视图，加载清单时就按视图规范检查结构（R11.8）；result_id 等模板占位符不影响检查。"""
+    good = GOOD_INTENT.replace('  answer: "{found.summary}"', COMPOSE_STEP.strip("\n") + '\n  answer: "{board.summary}"')
+    m = load_manifest(_write(tmp_path, good))
+    assert IntentLibrary([m]).intents[0].tools() == ["sample__get_x", "sample__show_layer", "canvas__show", "canvas__compose"]
+    for old, new, rule in [
+        ("kind: bar", "kind: radar", "V4.3"),  # 目录里没有的图表
+        ("op: count}", "op: count, value: 38}", "V4.2"),  # 手写数值
+        ("type: stat", "type: html", "V1.2"),  # 目录里没有的组件
+    ]:
+        with pytest.raises(ManifestError) as e:
+            load_manifest(_write(tmp_path, good.replace(old, new)))
+        assert "R11.8" in str(e.value) and rule in str(e.value) and "步骤 board" in str(e.value)
 
 
 def test_playbook_missing_file_and_duplicates(tmp_path):

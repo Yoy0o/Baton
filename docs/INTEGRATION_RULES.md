@@ -1,6 +1,6 @@
 # 系统接入规则 v1
 
-适用版本：Baton v0.3（v0.1 时名为 Agent Hub，规则本身未变；v0.2 补充了 R5.5–R5.7 和清单的 `color`、界面工具 `title` 两个可选字段；v0.3 新增第 11 节场景剧本与清单的 `playbooks` 字段、R3.7 预览版本校验、R5.8 桥接来源校验）。规则编号（R1.1 等）与代码中的校验提示一一对应；标注 **[校验]** 的规则由 `agent/manifest.py`、网关或 `python -m agent.check` 自动检查，违反时拒绝加载或拒绝注册。
+适用版本：Baton v0.3（v0.1 时名为 Agent Hub，规则本身未变；v0.2 补充了 R5.5–R5.7 和清单的 `color`、界面工具 `title` 两个可选字段；v0.3 新增第 11 节场景剧本与清单的 `playbooks` 字段、R3.7 预览版本校验、R5.8 桥接来源校验；v0.3 之后（未发布）新增 R6.3 字段显示名与清单的 `fields` 字段、R4.4 结果可被编排进视图、R11.8 剧本编排视图）。规则编号（R1.1 等）与代码中的校验提示一一对应；标注 **[校验]** 的规则由 `agent/manifest.py`、网关或 `python -m agent.check` 自动检查，违反时拒绝加载或拒绝注册。
 
 一句话：**一个系统 = 一份接入清单（manifest.yaml）+ 可选的知识包（SKILL.md）+ 可选的格式钩子（adapter_hooks.py）+ 可选的场景剧本（playbooks.yaml）**。系统后端不改代码；需要界面能力时，前端加一个 SDK 和几个处理函数。
 
@@ -12,7 +12,7 @@
 | --- | --- | --- | --- |
 | API（OpenAPI → 工具） | 能力在后端：查询、统计、计算、提交 | 提供 OpenAPI 文档；清单里列白名单 | 已实现 |
 | 界面（前端桥接 SDK） | 能力只在前端：定位、叠加图层、播放、截图 | 页面引入 `agent-bridge.js`，每个操作写一个处理函数 | 已实现 |
-| 内置（平台提供） | 与具体系统无关：分组、画布展示、结果统计 | 无 | 已实现 |
+| 内置（平台提供） | 与具体系统无关：分组、画布展示、按视图规范编排视图、结果统计 | 无 | 已实现 |
 | 自动化兜底（浏览器脚本） | 老系统：无接口、前端不能改 | 无 | 未实现，列入后续版本 |
 
 选择顺序：能走 API 就不走界面；能用界面 SDK 就不用自动化。
@@ -59,6 +59,7 @@
   | `group_plan` | `[{"group_no": 1, "member_ids": [...]}]` | 分组方案写回 |
 
 - **R4.3** 结果类型：`table`、`feature_collection`、`group_plan`、`object`。系统不需要了解结果仓库；转换在网关完成，格式差异用 R2.8 钩子处理。
+- **R4.4** 结果还可以被 Agent 编排进工作台的视图（指标卡、图表、表格、点位图，见 [VIEW_SPEC](VIEW_SPEC.md)）：视图只按 `result_id` 和字段名绑定，筛选和统计由平台计算。系统侧不需要做任何事；想让视图好读，字段名保持稳定、数值字段返回数字而不是带单位的文本、在清单 `fields` 里写上显示名和单位（R6.3）。
 
 ## 5. 前端桥接（界面工具）
 
@@ -75,6 +76,7 @@
 
 - **R6.1 [校验]** 每个工具的 `description` 必填，8–400 字，写清四件事：做什么、什么时候用、什么时候不用（改用哪个工具）、返回什么。参数复杂的工具在清单里加 1–3 个 `examples`。
 - **R6.2** 每个系统建议提供 `SKILL.md`（对齐 Agent Skills 格式：YAML frontmatter 含 `name`、`description`，正文写术语、典型操作套路、坑点），不超过 2000 字。被选中的系统，其知识包会进入系统提示词。
+- **R6.3 [校验]** 清单可用 `fields` 声明字段的显示名和单位：`字段名: 显示名`，或 `字段名: {label: 显示名, unit: 单位}`（显示名 1–20 字，单位 1–8 字）。工作台渲染这个系统的数据时，表头、图例用显示名代替字段名（带单位的写成“停留时长（分钟）”）；没声明的字段显示字段名本身。Agent 编排的视图（[VIEW_SPEC](VIEW_SPEC.md)）同样用它：表头、图表说明取显示名，指标和图表没写单位时取字段的单位。同名字段先按产生该数据的系统取，取不到再取清单加载顺序里第一个声明它的系统。平台自己产出的字段（`group`、`lng`、`lat`）已有显示名，不必声明。`fields` 只影响展示，不改数据，也不进模型上下文。
 
 ## 7. 坐标与单位
 
@@ -98,8 +100,8 @@
 4. 有写操作：补齐预览 / 提交成对接口，预览工具加 `pairs_with`，提交接口支持 `Idempotency-Key`；预览返回 `etag`，提交校验 `If-Match`（R3.7）。
 5. 格式对不上：写 `adapter_hooks.py` 并在清单 `hooks` 中引用。
 6. 需要界面能力：页面引入 SDK，注册工具（参考 `systems/fleet/static/map.html` 末尾），清单 `ui_bridge` 中声明白名单和 `embed_url`，并放开 iframe 嵌入。
-7. 写 `SKILL.md`。
-8. 可选：为常见任务写场景剧本 `playbooks.yaml`（第 11 节），清单里加 `playbooks: playbooks.yaml`。上线后用 `GET /api/intents/log` 看没识别到的提问，据此补触发词。用 `GET /api/intents?text=<一句提问>` 检查能否识别、参数取得对不对。
+7. 写 `SKILL.md`；在清单 `fields` 里给会展示给用户的字段写上显示名（R6.3）。
+8. 可选：为常见任务写场景剧本 `playbooks.yaml`（第 11 节），清单里加 `playbooks: playbooks.yaml`；需要看板、图表时在剧本里用 `canvas__compose` 编排视图（R11.8）。上线后用 `GET /api/intents/log` 看没识别到的提问，据此补触发词。用 `GET /api/intents?text=<一句提问>` 检查能否识别、参数取得对不对。
 9. 启动系统后运行 `python -m agent.check systems/<system>/manifest.yaml -v`，应为 0 个错误；再在工作区“工具”页签确认工具和描述。
 10. 在工作台用 3–5 句真实提问试跑（有剧本的场景在规则模式和模型模式各跑一遍），在工作区“审计”页签核对每次调用。
 
@@ -153,6 +155,10 @@ ui_bridge:
   tools:                            # R5.2 白名单 + 风险等级（view | read），title 为显示名（R5.1）
     - {tool: show_result_layer, risk: view, title: 叠加结果图层}
 
+fields:                             # 可选：字段显示名（R6.3），只影响工作台展示
+  driver_id: 司机 ID                 # 简写：字段名 → 显示名
+  duration_min: {label: 停留时长, unit: 分钟}   # 带单位
+
 skill: SKILL.md                     # R6.2 知识包，相对清单路径
 playbooks: playbooks.yaml           # 可选：场景剧本，相对清单路径（第 11 节）
 ```
@@ -188,6 +194,7 @@ playbooks: playbooks.yaml           # 可选：场景剧本，相对清单路径
   所有类型都可用 `default`（取不到时的值）、`description`（写给模型的说明）、`from_call: <工具全名>.<参数名>`（先沿用本对话里该工具最近一次调用的参数，适合追问）。新的参数形态在 `agent/slots.py` 用 `@extractor("类型名", {参数…})` 注册。
 - **R11.6 [校验]** 剧本不能绕过两段式写入（第 3 节）：`call` 步骤不得调用 `risk: write|critical` 的工具，也不能传 `confirm_token`；写操作只能用 `write` 步骤，`preview` 与 `apply` 属于同一系统，且清单里 `preview` 工具声明了 `pairs_with` 指向 `apply`；`write.args` 只传给 `preview`，不能包含 `confirm_token`。用户确认仍由运行时强制，规则模式里同样会弹出确认卡片。
 - **R11.7** 剧本只描述“常见说法 → 常用步骤”，不要试图覆盖所有问法：模型模式下它只是提示，识别不到时模型照常自由规划。触发词宁少勿滥，相互重叠的意图用 `priority` 明确先后（同优先级按命中项数，再按声明顺序）。
+- **R11.8 [校验]** 剧本可以编排视图：用普通的 `call` 步骤调用内置工具 `canvas__compose`，`args` 就是一份视图规范（[VIEW_SPEC](VIEW_SPEC.md)），`result_id`、标题等位置照常用模板引用前面的步骤（如 `"{stops.result_id}"`）。加载清单时按视图规范检查结构——组件类型、必填字段、取值范围——提示同时带 R11.8 和视图规范的规则编号（V…）；字段是否存在、有没有数值要到运行时绑定结果才知道，届时按 `on_error` 答复。整段是占位符的非文本字段只支持 `limit` 和 `descending`。步骤结果的 `data.blocks` 是平台算出的数值，与 `blocks` 一一对应，答复模板可按下标引用（如 `{board.data.blocks.0.items.1.value}`）。只展示一个结果仍用 `show` 步骤。参考：`systems/fleet/playbooks.yaml` 的 `stops_board`。
 
 模板语法：`{名字.路径}` 取值（如 `{plan.result_id}`、`{base.data.params.groups}`）；`{a|b|5}` 依次取第一个有值的备选，不是名字的备选按字面量（数字转为数字）。工具参数整段就是一个占位符时保留原类型（数字、列表），值为空的参数不传。步骤结果可引用的字段：`call` 步骤为工具返回的信封字段（`result_id`、`summary`、`total`、`data`…）加 `error`；`show` 步骤为 `where`（展示到了哪里）；`write` 步骤为 `state`（`skipped` / `preview_failed` / `not_applied` / `applied` / `rejected` / `failed`）、`line`（该状态的一句说明，可用 `lines` 覆盖默认文案）、`summary`、`error`。
 
@@ -197,7 +204,7 @@ version: 1
 intents:
   - id: regroup                       # R11.1
     title: 重组司机组
-    icon: team                        # 可选：常用任务图标（team / environment / node-index / car / swap / sync）
+    icon: team                        # 可选：常用任务图标（team / environment / node-index / car / swap / sync / dashboard / bar-chart）
     description: 按当前位置把排班司机分组，确认后写回调度系统
     examples: [把华东区明天早班的司机分成 5 组，每组不超过 8 人，确认后同步到调度系统]
     priority: 90                      # 越大越优先

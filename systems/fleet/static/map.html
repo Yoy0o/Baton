@@ -80,7 +80,8 @@
 const mapApp = (() => {
   const svg = document.getElementById('map');
   const NS = 'http://www.w3.org/2000/svg';
-  const PALETTE = ['#2a6fdb', '#e8710a', '#1f9d55', '#d63a3a', '#8a4fd6', '#8c5a3c', '#d6489c', '#139bb3', '#a3a31a', '#5f6b78'];
+  // 分类色板：与 Agent 工作台一致（web/src/theme.ts 的 DATA_PALETTE），同一个结果在两边颜色相同
+  const PALETTE = ['#257de0', '#f47230', '#00b894', '#ec4647', '#6a4ce2', '#ee7fac', '#008a17'];
   const REGIONS = {
     'east-china': { name: '华东', center: [121.40, 31.22], span: 0.75,
       areas: [['嘉定', 121.25, 31.38], ['宝山', 121.45, 31.40], ['浦东', 121.62, 31.22], ['闵行', 121.38, 31.11], ['松江', 121.23, 31.03], ['青浦', 121.10, 31.16]] },
@@ -139,7 +140,7 @@ const mapApp = (() => {
         const geom = f.geometry || {}; const p = f.properties || {};
         if (geom.type !== 'Point') continue;
         const [lng, lat] = geom.coordinates;
-        const color = layer.colorBy ? (layer.colors[String(p[layer.colorBy])] || '#5f6b78') : '#2a6fdb';
+        const color = layer.colorBy ? (layer.colors[String(p[layer.colorBy])] || '#5f6b78') : PALETTE[0];
         const c = el('circle', { cx: px(lng), cy: py(lat), r: 6 * u, fill: color, 'fill-opacity': 0.88, stroke: '#fff', 'stroke-width': 1.4 * u }, g);
         const t = el('title', {}, c);
         t.textContent = Object.entries(p).slice(0, 6).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(',') : v}`).join('\n');

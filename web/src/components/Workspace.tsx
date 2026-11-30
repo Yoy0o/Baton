@@ -2,10 +2,12 @@ import { CloseOutlined, ExportOutlined } from '@ant-design/icons';
 import { Badge, Button, Tabs, Tooltip } from 'antd';
 import { memo, useMemo, type CSSProperties } from 'react';
 import type { SystemInfo } from '../api';
+import type { ViewInfo } from '../store';
 import { bridgeTools, useWorkbench, type OpenResultArgs } from '../context';
 import { AuditPanel } from './AuditPanel';
 import { ResultsPanel, type ResultListItem } from './ResultsPanel';
 import { ToolsPanel } from './ToolsPanel';
+import { ViewPanel } from './ViewPanel';
 
 export const sysTab = (system: string) => `sys:${system}`;
 
@@ -28,11 +30,16 @@ interface WorkspaceProps {
   selected: OpenResultArgs | null;
   onSelectResult: (args: OpenResultArgs) => void;
   resultsDot: boolean;
+  views: ViewInfo[];
+  selectedView: string | null;
+  onSelectView: (viewId: string) => void;
+  viewsDot: boolean;
   refreshKey: string;
 }
 
-/** 右侧工作区：已接入系统的页面 + 本对话的结果 + 工具目录 + 审计。 */
-export function Workspace({ tab, onTab, onClose, results, selected, onSelectResult, resultsDot, refreshKey }: WorkspaceProps) {
+/** 右侧工作区：已接入系统的页面 + Agent 编排的视图 + 本对话的结果 + 工具目录 + 审计。 */
+export function Workspace(props: WorkspaceProps) {
+  const { tab, onTab, onClose, results, selected, onSelectResult, resultsDot, views, selectedView, onSelectView, viewsDot, refreshKey } = props;
   const { config, clientId, bridges } = useWorkbench();
   const embedded = (config?.systems || []).filter((s) => s.embed_url);
   const current = embedded.find((s) => sysTab(s.system) === tab);
@@ -54,6 +61,15 @@ export function Workspace({ tab, onTab, onClose, results, selected, onSelectResu
         children: <SystemFrame system={s} clientId={clientId} />,
       };
     }),
+    {
+      key: 'views',
+      label: (
+        <Badge dot={viewsDot} offset={[4, 0]}>
+          <span>视图{views.length ? <span className="bt-tab-count">{views.length}</span> : null}</span>
+        </Badge>
+      ),
+      children: <ViewPanel views={views} selected={selectedView} onSelect={onSelectView} />,
+    },
     {
       key: 'results',
       label: (

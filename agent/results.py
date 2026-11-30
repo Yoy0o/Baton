@@ -12,6 +12,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -309,3 +310,133 @@ def preview_rows(rows: list[dict[str, Any]], n: int = PREVIEW_ROWS) -> list[dict
     for row in rows[:n]:
         out.append({k: (round(v, 5) if isinstance(v, float) else v) for k, v in row.items()})
     return out
+
+
+# ---------------------------------------------------------------- 行查询与聚合
+# 视图规范（docs/VIEW_SPEC.md 第 3 节）的筛选和聚合只在这里实现一份：编排视图时平台用它算指标和图表，
+# 工作台读表格、点位图的数据时（GET /api/results/{id}?format=rows&where=…）也用它，两边不会不一致。
+
+WHERE_OPS = ("eq", "ne", "gt", "gte", "lt", "lte", "in", "contains")
+AGG_OPS = ("count", "distinct", "sum", "avg", "min", "max")
+EMPTY_LABEL = "（空）"  # 分组字段为空时的类别名
+OTHER_LABEL = "其他"  # 超出上限的类别合并成的一类
+
+
+def _number(v: Any) -> float | None:
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _compare(a: Any, b: Any) -> int | None:
+    """比较两个值：都是数字按数值，否则按文本（带时区的 ISO 时间按文本比较就是按时间先后）。有一边为空时无法比较。"""
+    if a is None or b is None:
+        return None
+    x, y = _number(a), _number(b)
+    if x is None or y is None:
+        x, y = str(a), str(b)  # type: ignore[assignment]
+    return (x > y) - (x < y)  # type: ignore[operator]
+
+
+def _test(value: Any, op: str, target: Any) -> bool:
+    if op == "in":
+        return any(_compare(value, t) == 0 for t in (target if isinstance(target, list) else [target]))
+    if op == "contains":
+        if isinstance(value, list):  # 多值字段（如技能列表）：包含这个元素
+            return any(_compare(v, target) == 0 for v in value)
+        return value is not None and str(target) in str(value)
+    if isinstance(value, list) and op in ("eq", "ne"):  # 多值字段的 eq 按“含有”理解，ne 取反
+        hit = any(_compare(v, target) == 0 for v in value)
+        return hit if op == "eq" else not hit
+    c = _compare(value, target)
+    if c is None:
+        return op == "ne" and value is None and target is not None
+    return {"eq": c == 0, "ne": c != 0, "gt": c > 0, "gte": c >= 0, "lt": c < 0, "lte": c <= 0}[op]
+
+
+def filter_rows(rows: list[dict[str, Any]], where: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+    """按条件筛选行；多个条件是“并且”。条件形如 {"field": "customer", "op": "eq", "value": "华东冷链"}。"""
+    if not where:
+        return rows
+    return [r for r in rows if all(_test(r.get(c["field"]), c["op"], c.get("value")) for c in where)]
+
+
+def sort_rows(rows: list[dict[str, Any]], field_name: str, descending: bool = False) -> list[dict[str, Any]]:
+    """按一个字段排序：数字在前按数值、其余按文本，空值始终排在最后。"""
+
+    def key(r: dict[str, Any]) -> tuple[int, Any]:
+        n = _number(r.get(field_name))
+        return (0, n) if n is not None else (1, str(r.get(field_name)))
+
+    present = sorted((r for r in rows if r.get(field_name) is not None), key=key, reverse=descending)
+    return present + [r for r in rows if r.get(field_name) is None]
+
+
+def has_coords(row: dict[str, Any]) -> bool:
+    return _coord_keys(row) is not None
+
+
+def is_spatial(res: Result, rows: list[dict[str, Any]]) -> bool:
+    """结果能不能当点位用：本身是要素集合 / 分组方案（哪怕暂时一个点都没有），或者行里带经纬度。"""
+    return res.type in ("feature_collection", "group_plan") or any(has_coords(r) for r in rows[:50])
+
+
+def require_fields(res: Result, rows: list[dict[str, Any]], names: Iterable[str | None]) -> None:
+    """引用的字段必须在结果里（视图规范 V3.2）；不在时告诉模型有哪些字段可用。"""
+    available = res.fields or field_names(rows)
+    missing = [n for n in dict.fromkeys(names) if n and n not in available]
+    if missing:
+        raise ToolError(
+            "FIELD_NOT_FOUND",
+            f"结果 {res.id} 没有字段 {'、'.join(missing)}（V3.2）",
+            f"可用字段：{', '.join(available) or '无'}",
+        )
+
+
+def aggregate(rows: list[dict[str, Any]], op: str, field_name: str | None = None) -> int | float | None:
+    """对一组行求一个数（V3.3）。没有可算的值时返回 None（界面显示为“—”），不当作 0。"""
+    if op == "count":
+        return len(rows) if not field_name else sum(1 for r in rows if r.get(field_name) is not None)
+    values = [r.get(field_name) for r in rows if r.get(field_name) is not None]
+    if op == "distinct":
+        flat = [x for v in values for x in (v if isinstance(v, list) else [v])]
+        return len({json.dumps(x, ensure_ascii=False, sort_keys=True, default=str) for x in flat})
+    nums = [n for n in map(_number, values) if n is not None]
+    if not nums:
+        return None
+    value = {"sum": sum(nums), "avg": sum(nums) / len(nums), "min": min(nums), "max": max(nums)}[op]
+    return int(value) if float(value).is_integer() else round(value, 2)
+
+
+def has_numbers(rows: list[dict[str, Any]], field_name: str) -> bool:
+    return any(_number(r.get(field_name)) is not None for r in rows)
+
+
+def group_aggregate(
+    rows: list[dict[str, Any]], group_by: str, op: str, field_name: str | None = None, *, sort: str = "value", limit: int = 12
+) -> tuple[list[dict[str, Any]], int]:
+    """按一个字段分组后对每组求一个数，返回（[{label, value}]，被省略的类别数）。
+
+    - 分组字段的值是列表（如技能）时按元素分别计入；为空的归到“（空）”。
+    - sort="value" 按数值从大到小，"label" 按类别名（都是数字时按数值）。
+    - 类别多于 limit：count / sum 把超出的合并成“其他”（总量不变）；其余聚合没法合并，直接省略并在返回值里说明省略了几类。
+    """
+    buckets: dict[str, list[dict[str, Any]]] = {}
+    keys: dict[str, Any] = {}
+    for r in rows:
+        raw = r.get(group_by)
+        for v in raw if isinstance(raw, list) and raw else [raw]:
+            label = EMPTY_LABEL if v is None or v == "" or v == [] else str(v)
+            buckets.setdefault(label, []).append(r)
+            keys.setdefault(label, v)
+    series = [{"label": label, "value": aggregate(members, op, field_name)} for label, members in buckets.items()]
+    if sort == "label":
+        numeric = all(_number(keys[s["label"]]) is not None for s in series)
+        series.sort(key=lambda s: keys[s["label"]] if numeric else s["label"])
+    else:
+        series.sort(key=lambda s: (s["value"] is None, -(s["value"] or 0)))
+    if len(series) <= limit:
+        return series, 0
+    if op in ("count", "sum"):
+        head, tail = series[: limit - 1], series[limit - 1 :]  # 排在后面的类别合并成一类，放在最后
+        head.append({"label": OTHER_LABEL, "value": aggregate([{"v": s["value"]} for s in tail], "sum", "v")})
+        return head, 0
+    return series[:limit], len(series) - limit

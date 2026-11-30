@@ -9,6 +9,7 @@ import type { Run, ToolStep } from '../store';
 import { ConfirmCard } from './ConfirmCard';
 import { Markdown } from './Markdown';
 import { StepChain } from './StepChain';
+import { ViewCard } from './ViewChip';
 
 const STATUS_NOTE: Partial<Record<Run['status'], string>> = {
   stopped: '你停止了这次任务',
@@ -28,6 +29,8 @@ export const RunMessage = memo(function RunMessage({ run, isLast }: { run: Run; 
   const busy = run.status === 'running' && !answer && !waiting && !thinking;
   const finished = run.status !== 'running';
   const canRegenerate = isLast && finished && !running;
+  // 这次运行编排的视图：同一个视图改了几次只显示最后一版
+  const runViews = [...new Map(run.views.map((v) => [v.viewId, v])).values()];
   const liked = feedback[run.runId] === 'like';
   const disliked = feedback[run.runId] === 'dislike';
 
@@ -54,6 +57,10 @@ export const RunMessage = memo(function RunMessage({ run, isLast }: { run: Run; 
 
       {run.confirms.map((c) => (
         <ConfirmCard key={c.confirmId} confirm={c} commit={toolSteps.filter((s) => s.tool === c.tool).at(-1)?.status} />
+      ))}
+
+      {runViews.map((v) => (
+        <ViewCard key={v.viewId} viewId={v.viewId} title={v.title} blocks={v.blocks.length} />
       ))}
 
       {answer ? (

@@ -6,7 +6,28 @@
 
 ## [未发布]
 
-暂无。
+### 新增
+
+- 清单新增可选字段 `fields`（接入规则 R6.3）：声明字段的显示名和单位（`driver_id: 司机 ID`，或 `duration_min: {label: 停留时长, unit: 分钟}`）。工作台的预览表、确认卡片、结果页签用它做表头和图例。`GET /api/config` 新增 `field_labels`（合并后的总表）和 `systems[].fields`。三个模拟系统的清单已补上。
+
+- Agent 编排工作台展示（ADR-0014，[docs/VIEW_SPEC.md](docs/VIEW_SPEC.md)）：新内置工具 `canvas__compose`，按固定的视图规范把结果编排成一页视图——说明文字、指标卡、图表（比较 / 变化 / 占比）、表格、点位图，可带追问按钮。组件只按 `result_id` 和字段名绑定数据，筛选和统计由平台计算并回给模型；不合规范的编排被打回并附修正提示（错误码 `INVALID_VIEW`、`FIELD_NOT_FOUND`、`FIELD_NOT_NUMERIC`、`RESULT_NOT_SPATIAL`、`VIEW_TOO_LARGE`）。带着已有的 `view_id` 再调用一次即更新原视图。
+- 工作台工作区新增“视图”页签，对话里显示可点击的视图卡片；图表可悬停读数、切换到表格，组件右上角可点开原始结果。
+- 工作台事件新增 `view`（可重放）：`view_id`、`spec_version`、`title`、`blocks`（规范字段 + 平台算出的 `data`）、`actions`、`created_at`；`tool_call_finished` 在编排成功时带 `view_id`。
+- `GET /api/results/{id}?format=rows` 新增可选参数 `where`（JSON 数组）、`sort_by`、`descending`、`limit`，返回值新增 `total`、`matched`。
+- `GET /api/view-spec`：视图规范的机器可读版本（版本、组件目录、上限、参数 schema、示例）；`GET /api/config` 新增 `view_spec_version`。
+- 场景剧本可以编排视图（接入规则 R11.8）：用 `call: canvas__compose` 步骤，参数是一份视图规范，加载清单时按规范检查结构；规则模式因此与模型走同一条链路。`fleet` 新增场景 `stops_board`（挂车停留看板），出现在常用任务、规则模式的帮助文本和 `python -m agent.evaluate` 的场景里。剧本 `icon` 新增 `dashboard`、`bar-chart`。
+- 接入规则 R4.4：结果可被编排进视图，系统侧无需改动；字段显示名和单位（R6.3）用于视图的表头、图例和默认单位。
+
+### 变更
+
+- 系统提示词的展示规则改为三档：看一个结果且系统页面已打开用系统的界面工具，否则用 `canvas__show`；要看板、汇总、对比、图表用 `canvas__compose`。“本会话已有结果”列出每个结果的字段名，并新增“本会话已有视图”（含最近一个视图的规格，供在原视图上修改）。
+- 区分数据类别的颜色换成一套经色觉障碍可分辨性校验的色板（七个色相，不含琥珀色），结果页的点位预览和车队地图台页面同步更换，两边仍然一致；原色板里相邻的红、绿在红绿色觉障碍下难以分辨。超过七个类别时颜色会重复（原来是十个）。
+- 结果页和视图里的点位在窄的容器里不再缩得过小（屏幕上半径不小于 4px）。
+- 工作台不再内置车队、调度系统的字段中文名：表头改为按清单 `fields` 显示，没声明的字段显示字段名本身。自己接入的系统想要中文表头，需要在清单里补 `fields`。
+
+### 修复
+
+- `results__stats` 按多值字段（如司机的技能列表）分组时报内部错误：现在按元素分别计入，与视图图表的分组一致。
 
 ## [0.3.0] - 2026-11-11
 

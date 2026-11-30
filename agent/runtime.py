@@ -8,6 +8,7 @@
 - 写操作的确认由网关回调 _ask_confirm 发起：工作台弹确认卡片，用户决定后循环继续。
 - 停止：取消该会话的运行任务；未确认的写操作不会执行；模型历史会补齐后再保存，下一轮可以继续对话。
 - 重新生成：撤掉最后一次运行（事件与历史），用同一句话重新运行。
+- 展示：工具经 ctx.emit 推送 render（canvas__show 打开一个结果）和 view（canvas__compose 按视图规范编排的一页视图，ADR-0014）。
 事件发给“当前查看该会话的工作台窗口”（client_id），同时写入会话事件用于重放。
 """
 from __future__ import annotations
@@ -40,6 +41,7 @@ from .prompt import PromptBuilder
 from .providers import CallContext
 from .results import ResultStore
 from .transcript import Transcript, estimate_tokens
+from .viewspec import views_in
 
 log = logging.getLogger("agent.runtime")
 
@@ -343,7 +345,8 @@ class AgentRuntime:
     def _messages(self, sess: Session, turn: Turn) -> list[dict[str, Any]]:
         hint = describe(self.intents, turn.matches, set(turn.by_name))
         system = self.prompts.build(
-            session_id=sess.conv.id, client_id=sess.client_id, user=sess.conv.user, specs=turn.specs, intent_hint=hint
+            session_id=sess.conv.id, client_id=sess.client_id, user=sess.conv.user, specs=turn.specs, intent_hint=hint,
+            composed=views_in(sess.conv.events),  # 已编排的视图就是对话事件，不另存（ADR-0014）
         )
         return [{"role": "system", "content": system}] + self._trimmed(sess.conv.history, self.s.history_tokens)
 

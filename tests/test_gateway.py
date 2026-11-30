@@ -42,6 +42,22 @@ def test_catalog_generated_from_openapi(settings, transport):
     run(body())
 
 
+def test_field_labels_prefer_the_source_system(settings, transport):
+    """字段显示名（R6.3）：同名字段先按数据所属的系统取，否则取先加载的系统声明的；平台产出的字段自带显示名。"""
+
+    async def body():
+        p = await _platform(settings, transport)
+        p.gateway.manifests["fleet"].fields["name"].label = "司机姓名"
+        assert p.gateway.field_labels()["name"] == {"label": "姓名"}  # dispatch 先加载
+        assert p.gateway.field_labels("fleet")["name"] == {"label": "司机姓名"}
+        assert p.gateway.field_labels("fleet")["from_group"] == {"label": "原组"}  # 本系统没声明的仍取总表
+        assert p.gateway.field_labels("analytics")["group"] == {"label": "组号"}
+        assert p.gateway.field_labels()["duration_min"] == {"label": "停留时长", "unit": "分钟"}
+        await p.http.aclose()
+
+    run(body())
+
+
 def test_result_refs_and_grouping(settings, transport):
     async def body():
         p = await _platform(settings, transport)
@@ -57,6 +73,22 @@ def test_result_refs_and_grouping(settings, transport):
         # 逗号分隔的字面值也能用
         r4 = await p.gateway.call(ctx, "fleet__get_driver_positions", {"driver_ids": "D0001,D0002"})
         assert r4["total"] == 2
+        await p.http.aclose()
+
+    run(body())
+
+
+def test_stats_on_list_valued_field(settings, transport):
+    """按多值字段（技能列表）分组统计：按元素分别计入，而不是报内部错误。"""
+
+    async def body():
+        p = await _platform(settings, transport)
+        ctx = CallContext(user="local", session_id="s1")
+        roster = await p.gateway.call(ctx, "tms__search_shift_drivers", {"region": "east-china", "date": "2026-10-28", "shift": "early"})
+        stats = await p.gateway.call(ctx, "results__stats", {"result_id": roster["result_id"], "group_by": "skills"})
+        assert stats["ok"] and "按 skills" in stats["summary"]
+        groups = {g["key"]: g["count"] for g in stats["data"]["groups"]}
+        assert set(groups) == {"冷链", "危化品", "大件", "城配", "夜间配送"} and sum(groups.values()) > roster["total"]
         await p.http.aclose()
 
     run(body())
