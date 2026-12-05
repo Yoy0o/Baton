@@ -63,9 +63,14 @@ intents:
                 - {label: 涉及客户, result_id: "{stops.result_id}", op: distinct, field: customer, unit: 家}
                 - {label: 最长停留, result_id: "{stops.result_id}", op: max, field: duration_min}
                 - {label: 平均停留, result_id: "{stops.result_id}", op: avg, field: duration_min}
+                # 占比型指标：分子、分母都由平台从同一个结果算（V4.2）
+                - {label: 超过 4 小时, result_id: "{stops.result_id}", op: count, where: [{field: duration_min, op: gt, value: 240}], total: {op: count}, unit: 条}
             - {type: chart, kind: share, title: 各客户停留时长构成, result_id: "{stops.result_id}", group_by: customer, value: {op: sum, field: duration_min}, width: full}
             - {type: chart, kind: bar, title: 各客户停留数, result_id: "{stops.result_id}", group_by: customer, value: {op: count}}
             - {type: map, title: 停留位置, result_id: "{stops.result_id}", color_by: customer}
+            # 时间分桶（V3.6）和数值分布（V4.3）
+            - {type: chart, kind: line, title: 每小时新增停留, result_id: "{stops.result_id}", group_by: started_at, bucket: hour}
+            - {type: chart, kind: distribution, title: 停留时长分布, result_id: "{stops.result_id}", group_by: duration_min}
             - type: table
               title: 停留明细
               result_id: "{stops.result_id}"

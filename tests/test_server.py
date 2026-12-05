@@ -259,6 +259,8 @@ def test_result_rows_query_and_view_spec(settings, transport):
         assert c.get("/api/results/res_00000000?format=rows").status_code == 404
 
         spec = c.get("/api/view-spec").json()
-        assert spec["version"] == 1 and {b["type"] for b in spec["blocks"]} == {"text", "stat", "chart", "table", "map"}
+        assert spec["version"] == 2
+        assert {b["type"] for b in spec["blocks"]} == {"text", "stat", "chart", "table", "map", "callout", "detail", "timeline"}
         assert spec["schema"]["required"] == ["title", "blocks"] and spec["limits"]["blocks"] == 12
-        assert c.get("/api/config").json()["view_spec_version"] == 1
+        assert spec["limits"]["chart_buckets"] == 60 and "hour" in spec["time_buckets"]
+        assert c.get("/api/config").json()["view_spec_version"] == 2

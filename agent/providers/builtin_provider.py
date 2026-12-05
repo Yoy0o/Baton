@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from datetime import timezone, tzinfo
 from typing import Any
 
 from .. import viewspec
@@ -76,9 +77,9 @@ _SPECS: list[ToolSpec] = [
         title="编排视图",
         risk="view",
         description=(
-            "按用户的要求把结果编排成一页视图，显示在工作台“视图”页签：指标卡、图表、表格、点位图、说明文字任意组合。"
-            "用于看板、汇总、对比、“画个图”这类要求；只看某一个结果用 canvas__show 或系统的界面工具。"
-            "组件只能用这里列出的五种，数据组件只写 result_id 和字段名（见产生该结果的工具返回的 fields），"
+            "按用户的要求把结果编排成一页视图，显示在工作台“视图”页签：指标卡、图表、表格、点位图、明细卡、时间线、提示条、说明文字任意组合。"
+            "用于看板、汇总、对比、“画个图”“按小时统计”这类要求；只看某一个结果用 canvas__show 或系统的界面工具。"
+            "组件只能用这里列出的八种，数据组件只写 result_id 和字段名（见产生该结果的工具返回的 fields），"
             "筛选和统计由平台计算并在返回值里给出——不要自己写数值、数据行、HTML 或样式。只改界面，不改业务数据。"
         ),
         input_schema=viewspec.COMPOSE_SCHEMA,
@@ -138,9 +139,10 @@ def _platform_labels(system: str | None = None) -> dict[str, dict[str, Any]]:
 
 
 class BuiltinProvider:
-    def __init__(self, store: ResultStore, labels: viewspec.Labels = _platform_labels):
+    def __init__(self, store: ResultStore, labels: viewspec.Labels = _platform_labels, tz: tzinfo = timezone.utc):
         self.store = store
         self.labels = labels  # 字段显示名（R6.3），由网关按清单提供；单独使用时只认识平台自己产出的字段
+        self.tz = tz  # 视图里的时间分桶按平台时区切（V3.6），由网关从 settings.tzinfo 传入
         self._specs = {s.name: s for s in _SPECS}
 
     def specs(self) -> list[ToolSpec]:
@@ -254,7 +256,7 @@ class BuiltinProvider:
         先校验、再求值、最后才看有没有工作台：没有工作台的通道（/mcp）也能用它检查一份规范写得对不对。
         """
         spec = viewspec.parse(args)
-        view, brief = viewspec.evaluate(spec, self.store, ctx.user, self.labels)
+        view, brief = viewspec.evaluate(spec, self.store, ctx.user, self.labels, self.tz)
         if ctx.emit is None:
             raise ToolError("NO_WORKBENCH", "当前没有连接工作台，无法展示视图", "在 Agent 工作台中发起该请求")
         await ctx.emit({"type": "view", **view})

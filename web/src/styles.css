@@ -1768,6 +1768,36 @@ pre {
   color: var(--bt-text-3);
 }
 
+/* 占比型指标：细条表示占了多少（轨道是同一种颜色的浅一档），百分比写在旁边 */
+.bt-stat dd.bt-stat-meter {
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.bt-stat-meter i {
+  flex: 1;
+  max-width: 160px;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--bt-primary) calc(var(--r) * 100%), var(--bt-primary-bg) 0);
+}
+
+.bt-stat dd.bt-stat-meter span {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--bt-text-2);
+}
+
+.bt-stat dd.bt-stat-sub {
+  display: block;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--bt-text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 图表读数：数值在前、加粗，类别在后。用在悬停提示里（深底）和折线的读数框里（浅底），颜色跟随所在容器 */
 .bt-chart-tip {
   display: inline-flex;
@@ -1789,6 +1819,48 @@ pre {
 
 .bt-chart-tip span {
   opacity: 0.72;
+}
+
+/* 多系列的读数：第一行是类别和它的数值，下面每个系列一行 */
+.bt-chart-tip.is-multi {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.bt-chart-tip-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.bt-chart-tip-row {
+  display: grid;
+  grid-template-columns: 8px max-content minmax(max-content, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.bt-chart-tip-row b {
+  padding-left: 10px;
+  text-align: right;
+}
+
+.bt-chart-tip-row i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.bt-chart-tip .bt-chart-tip-row span {
+  opacity: 0.85;
+}
+
+.bt-chart-tip .bt-chart-tip-row b {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 条形：细条、数据一端圆角、基线一端直角；一个系列一种颜色，“其他”用中性灰 */
@@ -1849,8 +1921,29 @@ pre {
   background: var(--bt-data-other);
 }
 
+/* 堆叠条：整条的长度是各系列之和，段与段之间留 2px 底色；只有最末一段的数据端是圆角 */
+.bt-bar-stack {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  width: calc((100% - 64px) * var(--r));
+  height: 14px;
+  transition: filter 0.12s;
+}
+
+.bt-bar-stack i {
+  flex: 1 1 0;
+  min-width: 2px;
+}
+
+.bt-bar-stack i:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
 .bt-bar-row:hover .bt-bar,
-.bt-bar-row:focus-visible .bt-bar {
+.bt-bar-row:focus-visible .bt-bar,
+.bt-bar-row:hover .bt-bar-stack,
+.bt-bar-row:focus-visible .bt-bar-stack {
   filter: brightness(1.14);
 }
 
@@ -1911,6 +2004,15 @@ pre {
   stroke-width: 2;
 }
 
+/* 柱（时间分桶、分布）：单系列用主色；读数处的槽垫一层浅底，不改柱本身的颜色 */
+.bt-col {
+  fill: var(--bt-primary);
+}
+
+.bt-col-band {
+  fill: var(--bt-bg-fill);
+}
+
 .bt-line-readout {
   position: absolute;
   z-index: 1;
@@ -1927,6 +2029,15 @@ pre {
 
 .bt-line-readout.is-left {
   transform: translate(calc(-100% - 10px), -100%);
+}
+
+/* 多系列的读数框有好几行：从绘图区顶端往下放，不往上顶出卡片 */
+.bt-line-readout.is-multi {
+  transform: translate(10px, 0);
+}
+
+.bt-line-readout.is-multi.is-left {
+  transform: translate(calc(-100% - 10px), 0);
 }
 
 /* 占比：一整条分成几段，段与段之间留 2px 底色，不描边；放得下的段写上占比（白字），名称和数值在图例里 */
@@ -2002,7 +2113,11 @@ pre {
   color: var(--bt-text);
 }
 
-/* 图表的表格视图 */
+/* 图表的表格视图：系列多时横向滚动，不把卡片撑开 */
+.bt-series-scroll {
+  overflow-x: auto;
+}
+
 .bt-series-table {
   width: 100%;
   border-collapse: collapse;
@@ -2030,6 +2145,193 @@ pre {
 .bt-series-table td:first-child {
   padding-left: 0;
   text-align: left;
+  white-space: nowrap;
+}
+
+/* 提示条：一句要先看到的话。左侧图标表示语气，文字始终用文字色；没有黄色（琥珀色只表示写操作和确认） */
+.bt-vblock.bt-callout {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--bt-bg-fill);
+}
+
+.bt-callout-icon {
+  flex: none;
+  margin-top: 2px;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--bt-primary);
+}
+
+.bt-callout.is-success .bt-callout-icon {
+  color: var(--bt-success);
+}
+
+.bt-callout.is-alert {
+  border-color: var(--bt-error);
+}
+
+.bt-callout.is-alert .bt-callout-icon {
+  color: var(--bt-error);
+}
+
+.bt-callout-body {
+  min-width: 0;
+}
+
+.bt-callout-body h3 {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bt-text);
+}
+
+.bt-callout-body p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--bt-text);
+  overflow-wrap: anywhere;
+}
+
+/* 明细卡：字段名在左（次要色），值在右；长的值换行，不截断 */
+.bt-detail {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.bt-detail > div {
+  display: grid;
+  grid-template-columns: minmax(72px, 32%) minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--bt-border);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.bt-detail > div:last-child {
+  border-bottom: 0;
+}
+
+.bt-detail dt {
+  color: var(--bt-text-3);
+}
+
+.bt-detail dd {
+  margin: 0;
+  color: var(--bt-text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.bt-detail dd span {
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--bt-text-3);
+}
+
+/* 时间线：时刻在左、一条竖线串起各个点、内容在右；日期只在换天时写一次，单独占一行 */
+.bt-timeline {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bt-timeline li {
+  display: grid;
+  grid-template-columns: 40px 9px minmax(0, 1fr);
+  column-gap: 10px;
+  min-height: 34px;
+}
+
+.bt-timeline time {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--bt-text-2);
+  white-space: nowrap;
+}
+
+/* 竖线和圆点：线贯穿整行，点压在线上并留一圈底色 */
+.bt-timeline li > i {
+  position: relative;
+  justify-self: center;
+  width: 1px;
+  background: var(--bt-axis);
+}
+
+.bt-timeline li > i::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: -4px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--bt-bg-container);
+  border-radius: 50%;
+  background: var(--bt-primary);
+  box-sizing: border-box;
+}
+
+/* 最后一条的线到圆点为止 */
+.bt-timeline li:last-child > i {
+  background: linear-gradient(to bottom, var(--bt-axis) 8px, transparent 0);
+}
+
+/* 日期行：没有圆点；第一行上面没有东西，不画线 */
+.bt-timeline li.is-day {
+  min-height: 24px;
+}
+
+.bt-timeline li.is-day time {
+  font-weight: 400;
+  color: var(--bt-text-3);
+}
+
+.bt-timeline li.is-day > i::before {
+  display: none;
+}
+
+.bt-timeline li.is-day:first-child > i {
+  background: none;
+}
+
+.bt-timeline li.is-day:first-child + li > i {
+  background: linear-gradient(to bottom, transparent 8px, var(--bt-axis) 0);
+}
+
+.bt-timeline li.is-day:first-child + li:last-child > i {
+  background: none;
+}
+
+.bt-timeline li > div {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 10px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.bt-timeline strong {
+  font-weight: 600;
+  color: var(--bt-text);
+  overflow-wrap: anywhere;
+}
+
+.bt-timeline li > div span {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--bt-text-3);
+  overflow-wrap: anywhere;
 }
 
 /* 追问按钮 */

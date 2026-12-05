@@ -23,7 +23,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 不占端口、不需要启动任何服务。
 
 ```bash
-python -m pytest -q      # 应为 150 passed
+python -m pytest -q      # 应为 169 passed
 ruff check .             # 应为 All checks passed!
 ```
 
@@ -45,14 +45,14 @@ python run.py            # 启动三个模拟系统和 Agent 服务；Ctrl+C 退
 ```bash
 # 2.1 配置：版本、模式、视图规范版本，load_errors 应为空
 curl -s localhost:8000/api/config | python -c "import sys,json; c=json.load(sys.stdin); print(c['version'], c['mode'], c['view_spec_version'], c['load_errors'])"
-# → 0.3.0 rule 1 {}
+# → 0.3.0 rule 2 {}
 
 # 2.2 接入清单：3 个系统，0 个错误，0 个提醒；列出 7 个场景
 python -m agent.check
 
 # 2.3 视图规范的机器可读版本
 curl -s localhost:8000/api/view-spec | python -c "import sys,json; s=json.load(sys.stdin); print(s['version'], [b['type'] for b in s['blocks']])"
-# → 1 ['text', 'stat', 'chart', 'table', 'map']
+# → 2 ['text', 'stat', 'chart', 'table', 'map', 'callout', 'detail', 'timeline']
 
 # 2.4 识别（只识别不执行）：应命中 stops_board，取出 lookback_h=24、min_duration_min=120
 curl -s -G localhost:8000/api/intents --data-urlencode "text=生成过去 24 小时停留超过 2 小时的挂车看板" | python -c "import sys,json; print([(m['id'], m['slots']) for m in json.load(sys.stdin)['matches']])"
@@ -102,12 +102,14 @@ Windows 的 PowerShell 里引号转义不同，这一节建议在 Git Bash 或 W
 | --- | --- |
 | 回复顶部 | “识别为 挂车停留看板 · 车队追踪地图台” |
 | 执行过程 | 2 步：查询资产停留记录（车队追踪地图台）→ 编排视图（工作台画布）；展开后第二步带“视图”入口 |
-| 对话 | 一张视图卡片“挂车停留看板 · 视图 · 5 个组件”；答复里写着 34 条、6 家客户、最长 600 分钟、平均 331.76 分钟 |
+| 对话 | 一张视图卡片“挂车停留看板 · 视图 · 7 个组件”；答复里写着 34 条、6 家客户、最长 600 分钟、平均 331.76 分钟 |
 | 工作区 | 自动切到“视图”页签 |
-| 指标 | 停留记录 34 条、涉及客户 6 家、最长停留 600 分钟、平均停留 331.76 分钟 |
+| 指标 | 停留记录 34 条、涉及客户 6 家、最长停留 600 分钟、平均停留 331.76 分钟；第五个是占比型指标“超过 4 小时 22 / 34 条”，下面一条占比细条和 64.7% |
 | 各客户停留时长构成 | 一条分成 6 段的分段条（不是饼图），段上写占比，图例写名称和分钟数，最大的是顺达快运 27% |
 | 各客户停留数 | 6 条水平条，从大到小，顺达快运 10 最多；鼠标悬停有读数；右上角按钮可切到表格 |
 | 停留位置 | 34 个点，按客户着色，图例里每个客户的颜色与分段条一致 |
+| 每小时新增停留 | 一条折线，横轴是“月-日 时:00”，从最早到最晚的每个小时都有一个点（没有新增的小时是 0）；各点加起来是 34；鼠标悬停或左右方向键逐点读数 |
+| 停留时长分布 | 5 根柱，区间从 100–200 到 500–600（分钟），加起来是 34；右上角按钮可切到表格 |
 | 停留明细 | 表头是“资产 / 客户 / 停留时长（分钟）/ 开始停留 / 地址”（中文名来自清单 `fields`），按停留时长从大到小，共 34 行、每页 10 行 |
 | 视图底部 | “接下来”后面有按钮“叠加到车队地图” |
 

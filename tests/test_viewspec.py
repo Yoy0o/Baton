@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timedelta, timezone
 
 import pytest
 
@@ -10,7 +11,7 @@ from agent import viewspec
 from agent.contracts import ToolError
 from agent.prompt import describe_views
 from agent.providers import CallContext
-from agent.results import aggregate, filter_rows, group_aggregate, sort_rows
+from agent.results import aggregate, chart_data, filter_rows, group_aggregate, group_pick, sort_rows
 from agent.server import Platform
 
 RID = "res_1a2b3c4d"
@@ -47,6 +48,23 @@ def _view(*blocks: dict, **extra) -> dict:
         (_view({"type": "table", "result_id": RID, "columns": ["a", "a"]}), "V4.4"),
         (_view({"type": "map", "result_id": RID, "color": "#ff0000"}), "V4.5"),  # 不能指定颜色
         (_view({"type": "text", "content": "x"}, actions=[{"label": "提交", "tool": "dispatch__apply_regroup"}]), "V5.1"),
+        # 版本 2 新增的字段和组件（ADR-0015）
+        (_view({"type": "chart", "kind": "line", "result_id": RID, "group_by": "t", "bucket": "minute"}), "V3.6"),
+        (_view({"type": "chart", "kind": "share", "result_id": RID, "group_by": "t", "bucket": "day"}), "V4.3"),
+        (_view({"type": "chart", "kind": "bar", "result_id": RID, "group_by": "c", "series_by": "c"}), "V4.3"),
+        (_view({"type": "chart", "kind": "bar", "result_id": RID, "group_by": "c", "series_by": "s", "value": {"op": "avg", "field": "n"}}), "V4.3"),
+        (_view({"type": "chart", "kind": "distribution", "result_id": RID, "group_by": "n", "value": {"op": "sum", "field": "n"}}), "V4.3"),
+        (_view({"type": "chart", "kind": "bar", "result_id": RID, "group_by": "n", "bin": 10}), "V4.3"),
+        (_view({"type": "chart", "kind": "distribution", "result_id": RID, "group_by": "n", "bin": 0}), "V4.3"),
+        (_view({"type": "stat", "items": [{"label": "最大组", "result_id": RID, "op": "count", "group_by": "g"}]}), "V4.2"),  # 少了 pick
+        (_view({"type": "stat", "items": [{"label": "x", "result_id": RID, "op": "count", "group_by": "g", "pick": "max", "total": {"op": "count"}}]}), "V4.2"),
+        (_view({"type": "stat", "items": [{"label": "完成率", "result_id": RID, "op": "count", "total": {"op": "count", "value": 50}}]}), "V4.2"),  # 分母也不能手写
+        (_view({"type": "callout", "content": "x", "tone": "warning"}), "V4.6"),  # 没有黄色警示
+        (_view({"type": "callout", "content": "长" * 201}), "V4.6"),
+        (_view({"type": "detail", "result_id": RID, "fields": ["a", "a"]}), "V4.7"),
+        (_view({"type": "detail", "result_id": RID, "values": {"a": 1}}), "V4.7"),  # 不能手写字段值
+        (_view({"type": "timeline", "result_id": RID, "label_field": "a"}), "V4.8"),
+        (_view({"type": "timeline", "result_id": RID, "time_field": "t", "label_field": "a", "limit": 51}), "V4.8"),
     ],
 )
 def test_spec_violations_name_the_rule(spec, rule):
@@ -57,13 +75,25 @@ def test_spec_violations_name_the_rule(spec, rule):
 
 def test_spec_ok_and_schema_stays_flat():
     spec = viewspec.parse(viewspec.COMPOSE_EXAMPLE)
-    assert [b.type for b in spec.blocks] == ["stat", "chart", "map", "table"] and spec.view_id is None
+    assert [b.type for b in spec.blocks] == ["stat", "chart", "chart", "map", "table"] and spec.view_id is None
     # 给模型的 schema 不用 oneOf / $ref（不少 OpenAI 兼容接口支持不完整），目录里的类型都列在枚举里
     text = json.dumps(viewspec.COMPOSE_SCHEMA)
     assert "oneOf" not in text and "$ref" not in text and "anyOf" not in text
     assert viewspec.COMPOSE_SCHEMA["properties"]["blocks"]["items"]["properties"]["type"]["enum"] == list(viewspec.BLOCK_TYPES)
     cat = viewspec.catalog()
-    assert cat["version"] == 1 and [b["type"] for b in cat["blocks"]] == list(viewspec.BLOCK_TYPES)
+    assert cat["version"] == 2 and [b["type"] for b in cat["blocks"]] == list(viewspec.BLOCK_TYPES)
+    # 给模型的枚举与校验用的模型是同一份目录
+    props = viewspec.COMPOSE_SCHEMA["properties"]["blocks"]["items"]["properties"]
+    assert props["kind"]["enum"] == list(viewspec.CHART_KINDS) and props["tone"]["enum"] == list(viewspec.CALLOUT_TONES)
+    # 版本 1 的规范在版本 2 里含义不变：原样通过
+    v1 = _view(
+        {"type": "stat", "items": [{"label": "数量", "result_id": RID, "op": "count"}]},
+        {"type": "chart", "kind": "share", "result_id": RID, "group_by": "c", "limit": 4},
+        {"type": "table", "result_id": RID, "columns": ["a"], "limit": 10},
+        {"type": "map", "result_id": RID, "color_by": "c"},
+        {"type": "text", "content": "说明"},
+    )
+    assert len(viewspec.parse(v1).blocks) == 5
 
 
 def test_playbook_static_check_tolerates_placeholders():
@@ -122,6 +152,74 @@ def test_aggregate_and_group():
     assert [r["id"] for r in sort_rows(ROWS, "min", descending=True)] == ["b", "a", "d", "c"]  # 空值始终在最后
 
 
+TZ8 = timezone(timedelta(hours=8))
+EVENTS = [
+    {"id": "a", "t": "2026-12-04T22:10+08:00", "c": "甲", "n": 10},
+    {"id": "b", "t": "2026-12-05T01:30:00Z", "c": "乙", "n": 30},  # 东八区 09:30
+    {"id": "c", "t": "2026-12-05T00:05:00+08:00", "c": "甲", "n": 250},
+    {"id": "d", "t": None, "c": "乙", "n": None},
+]
+
+
+def test_time_buckets_follow_platform_timezone():
+    """时间分桶（V3.6）：按平台时区切，桶连续不断档，空桶的数量 / 合计记 0，读不出时间的行不计入并说明。"""
+    hourly = chart_data(EVENTS, "t", "count", bucket="hour", tz=TZ8)
+    labels = [s["label"] for s in hourly["series"]]
+    assert labels[0] == "12-04 22:00" and labels[-1] == "12-05 09:00" and len(labels) == 12 and hourly["skipped"] == 1
+    assert [s["value"] for s in hourly["series"]] == [1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    # 同一批数据换个时区，日期的切法跟着变
+    assert [s["value"] for s in chart_data(EVENTS, "t", "count", bucket="day", tz=TZ8)["series"]] == [1, 2]
+    assert [s["value"] for s in chart_data(EVENTS, "t", "count", bucket="day", tz=timezone.utc)["series"]] == [2, 1]
+    # 空桶：合计记 0，平均没有值（折线在这里断开，不当作 0）
+    assert chart_data(EVENTS, "t", "sum", "n", bucket="hour", tz=TZ8)["series"][1]["value"] == 0
+    assert chart_data(EVENTS, "t", "avg", "n", bucket="hour", tz=TZ8)["series"][1]["value"] is None
+    # 周期规律：固定 24 / 7 个桶；周从周一开始，跨年时桶名带年份
+    by_hour = chart_data(EVENTS, "t", "count", bucket="hour_of_day", tz=TZ8)["series"]
+    assert len(by_hour) == 24 and by_hour[22] == {"label": "22 时", "value": 1} and by_hour[0]["value"] == 1
+    weekdays = chart_data(EVENTS, "t", "count", bucket="weekday", tz=TZ8)["series"]
+    assert [s["label"] for s in weekdays][::6] == ["周一", "周日"] and weekdays[4]["value"] == 1 and weekdays[5]["value"] == 2
+    weekly = chart_data([{"t": "2026-12-28"}, {"t": "2027-01-06"}], "t", "count", bucket="week", tz=TZ8)["series"]
+    assert [s["label"] for s in weekly] == ["2026-12-28", "2027-01-04"]
+    monthly = chart_data([{"t": "2026-11-30T23:00+08:00"}, {"t": "2027-01-01"}], "t", "count", bucket="month", tz=TZ8)["series"]
+    assert [(s["label"], s["value"]) for s in monthly] == [("2026-11", 1), ("2026-12", 0), ("2027-01", 1)]
+    # 桶太多：不画一张看不清的图，让调用方换粒度
+    with pytest.raises(ToolError) as e:
+        chart_data([{"t": "2026-01-01"}, {"t": "2026-12-01"}], "t", "count", bucket="hour", tz=TZ8)
+    assert e.value.code == "TOO_MANY_BUCKETS" and "V3.6" in e.value.message and "day" in e.value.fix_hint
+
+
+def test_bins_series_and_group_pick():
+    # 数值分段（V4.3 distribution）：宽度取整，含下限不含上限，最后一段含上限，空段保留
+    auto = chart_data(EVENTS, "n", "count", bins=True)
+    assert [(s["label"], s["value"]) for s in auto["series"]] == [("0–50", 2), ("50–100", 0), ("100–150", 0), ("150–200", 0), ("200–250", 1)]
+    assert auto["skipped"] == 1
+    assert [s["label"] for s in chart_data(EVENTS, "n", "count", bins=True, bin_width=100)["series"]] == ["0–100", "100–200", "200–300"]
+    assert chart_data([{"n": 7}, {"n": 7}], "n", "count", bins=True)["series"] == [{"label": "7", "value": 2}]
+    with pytest.raises(ToolError) as e:
+        chart_data([{"n": 0}, {"n": 1000}], "n", "count", bins=True, bin_width=1)
+    assert e.value.code == "TOO_MANY_BUCKETS"
+    # 多系列（V4.3 series_by）：parts 与 series_names 一一对应，系列按总量从大到小
+    multi = chart_data(EVENTS, "t", "sum", "n", bucket="day", series_by="c", tz=TZ8)
+    assert multi["series_names"] == ["甲", "乙"]
+    assert multi["series"] == [{"label": "12-04", "value": 10, "parts": [10, 0]}, {"label": "12-05", "value": 280, "parts": [250, 30]}]
+    # 系列多于 6 个：数量 / 合计把排在后面的并成“其他”，总量不变；平均只留行数最多的 6 个并说明
+    many = [{"g": "A" if i % 2 else "B", "s": f"s{i % 8}", "n": i} for i in range(40)]
+    stacked = chart_data(many, "g", "count", series_by="s")
+    assert len(stacked["series_names"]) == 6 and stacked["series_names"][-1] == "其他" and "series_omitted" not in stacked
+    assert all(sum(s["parts"]) == s["value"] for s in stacked["series"]) and sum(s["value"] for s in stacked["series"]) == 40
+    lines = chart_data(many, "g", "avg", "n", series_by="s", sort="label")
+    assert len(lines["series_names"]) == 6 and lines["series_omitted"] == 2
+    # 普通分组里合并“其他”时，各系列也跟着合并
+    merged = chart_data([{"g": f"g{i}", "s": "x" if i % 2 else "y"} for i in range(5)], "g", "count", series_by="s", limit=3)
+    assert merged["series"][-1] == {"label": "其他", "value": 3, "parts": [2, 1]} and merged["series_names"] == ["y", "x"]
+    # 分组后再聚合（V4.2）：最大的一组、最小的一组、平均每组
+    rows = [{"g": 1}, {"g": 1}, {"g": 1}, {"g": 2}, {"g": 3}, {"g": 3}]
+    assert group_pick(rows, "g", "count", None, "max") == (3, "1")
+    assert group_pick(rows, "g", "count", None, "min") == (1, "2")
+    assert group_pick(rows, "g", "count", None, "avg") == (2, None)
+    assert group_pick([], "g", "count", None, "max") == (None, None)
+
+
 # ---------------------------------------------------------------- canvas__compose
 
 
@@ -171,7 +269,7 @@ def test_compose_binds_results_and_computes_numbers(settings, transport):
 
         # view 事件：组件 = 规范字段 + 平台算出的 data；表格和点位图只带引用，不带数据行
         view = events[-1]
-        assert view["type"] == "view" and view["view_id"] == env["view_id"] and view["spec_version"] == 1
+        assert view["type"] == "view" and view["view_id"] == env["view_id"] and view["spec_version"] == 2
         stat, bar, share, map_, table, text = view["blocks"]
         assert [i["value"] for i in stat["data"]["items"]] == [34, 6, 600, brief[0]["items"][3]["value"]]
         assert bar["width"] == "half" and stat["width"] == "full"  # 默认宽度按组件类型（V2.2）
@@ -284,3 +382,83 @@ def test_group_plan_can_be_composed(settings, transport):
         await p.http.aclose()
 
     asyncio.run(body())
+
+
+def test_compose_v2_components(settings, transport):
+    """版本 2 的组件和字段（ADR-0015）：占比指标、分组后再聚合、时间分桶、多系列、分布、提示条、明细卡、时间线。"""
+
+    async def body():
+        p, ctx, events, rid = await _stops(settings, transport)
+        spec = _view(
+            {"type": "callout", "tone": "alert", "content": "有挂车停留超过 4 小时，先看下面的明细。"},
+            {"type": "stat", "items": [
+                {"label": "超 4 小时占比", "result_id": rid, "op": "count", "where": [{"field": "duration_min", "op": "gt", "value": 240}], "total": {"op": "count"}},
+                {"label": "停留最多的客户", "result_id": rid, "op": "count", "group_by": "customer", "pick": "max", "unit": "条"},
+                {"label": "客户平均停留", "result_id": rid, "op": "sum", "field": "duration_min", "group_by": "customer", "pick": "avg"},
+            ]},
+            {"type": "chart", "kind": "line", "title": "每小时新增停留", "result_id": rid, "group_by": "started_at", "bucket": "hour"},
+            {"type": "chart", "kind": "bar", "title": "各时段各客户", "result_id": rid, "group_by": "started_at", "bucket": "hour_of_day", "series_by": "customer"},
+            {"type": "chart", "kind": "distribution", "title": "停留时长分布", "result_id": rid, "group_by": "duration_min", "bin": 120},
+            {"type": "detail", "title": "停留最久的一辆", "result_id": rid, "fields": ["asset_id", "customer", "duration_min"], "sort_by": "duration_min", "descending": True},
+            {"type": "timeline", "result_id": rid, "time_field": "started_at", "label_field": "asset_id", "note_field": "address", "limit": 8},
+        )
+        env = await p.gateway.call(ctx, "canvas__compose", spec)
+        assert env["ok"], env
+        callout, stat, hourly, stacked, dist, detail, timeline = env["data"]["blocks"]
+        assert callout == {"type": "callout"}
+        over, top, mean = stat["items"]
+        assert over["total"] == 34 and 0 < over["value"] < 34 and over["ratio"] == round(over["value"] / 34, 4)
+        assert top["value"] == max(s["value"] for s in chart_data(rows_of_stops(p, rid), "customer", "count")["series"]) and top["group"] and top["unit"] == "条"
+        assert mean["unit"] == "分钟" and "group" not in mean  # 平均没有对应的组；单位取自清单 fields
+        assert sum(s["value"] for s in hourly["series"]) == 34 and len(hourly["series"]) <= 60
+        assert len(stacked["series"]) == 24 and len(stacked["series_names"]) == 6
+        assert all(sum(s["parts"]) == s["value"] for s in stacked["series"])
+        assert sum(s["value"] for s in dist["series"]) == 34 and dist["series"][0]["label"] == "120–240"
+        assert detail["matched"] == 34 and detail["values"]["duration_min"] == 600 and list(detail["values"]) == ["asset_id", "customer", "duration_min"]
+        assert timeline == {"type": "timeline", "rows": 8, "matched": 34}
+
+        view = events[-1]
+        assert view["spec_version"] == 2 and [b["width"] for b in view["blocks"]] == ["full", "full", "half", "half", "half", "half", "half"]
+        v_callout, v_stat, v_hourly, v_stacked, v_dist, v_detail, v_timeline = view["blocks"]
+        assert v_callout["tone"] == "alert" and "data" not in v_callout
+        assert v_hourly["data"]["group_label"] == "开始停留（按小时）" and v_hourly["data"]["value_label"] == "数量"
+        assert v_stacked["data"]["series_label"] == "客户" and v_stacked["data"]["group_label"] == "开始停留（按一天中的时段）"
+        assert v_dist["data"]["group_label"] == "停留时长（分钟）"
+        assert v_detail["data"]["items"][2] == {"field": "duration_min", "label": "停留时长", "unit": "分钟", "value": 600}
+        assert v_timeline["data"] == {"rows": 8, "matched": 34, "time_label": "开始停留", "label_label": "资产", "note_label": "地址"}
+        # 时间线只带引用：工作台按时间排序读前 8 行
+        assert "T-" not in json.dumps(v_timeline) and v_timeline["time_field"] == "started_at"
+        # 事件去掉 data 仍是一份合法的规范（追问时在原规格上改）
+        assert len(viewspec.parse(viewspec.spec_of(view)).blocks) == 7
+
+        async def compose(*blocks):
+            return await p.gateway.call(CallContext(user="local", session_id="c_test", emit=ctx.emit), "canvas__compose", _view(*blocks))
+
+        bad = await compose({"type": "chart", "kind": "line", "result_id": rid, "group_by": "customer", "bucket": "day"})
+        assert bad["error_code"] == "FIELD_NOT_TIME" and "V3.6" in bad["message"] and "blocks[0]（chart）" in bad["message"]
+        bad = await compose({"type": "timeline", "result_id": rid, "time_field": "address", "label_field": "asset_id"})
+        assert bad["error_code"] == "FIELD_NOT_TIME" and "V4.8" in bad["message"]
+        bad = await compose({"type": "chart", "kind": "distribution", "result_id": rid, "group_by": "customer"})
+        assert bad["error_code"] == "FIELD_NOT_NUMERIC" and "bar" in bad["fix_hint"]
+        bad = await compose({"type": "chart", "kind": "distribution", "result_id": rid, "group_by": "duration_min", "bin": 1})
+        assert bad["error_code"] == "TOO_MANY_BUCKETS"
+        bad = await compose({"type": "detail", "result_id": rid, "fields": ["driver_id"]})
+        assert bad["error_code"] == "FIELD_NOT_FOUND" and "V3.2" in bad["message"]
+        bad = await compose({"type": "chart", "kind": "radar", "result_id": rid, "group_by": "customer"})
+        assert bad["error_code"] == "INVALID_ARGS"  # 目录之外的图表在网关就被拦住
+        # 筛选之后一行都没有：明细卡为空，占比的分母照算
+        empty = await compose(
+            {"type": "detail", "result_id": rid, "where": [{"field": "customer", "op": "eq", "value": "不存在"}]},
+            {"type": "stat", "items": [{"label": "占比", "result_id": rid, "op": "count", "where": [{"field": "customer", "op": "eq", "value": "不存在"}], "total": {"op": "count"}}]},
+        )
+        assert empty["ok"] and empty["data"]["blocks"][0] == {"type": "detail", "matched": 0, "values": {}}
+        assert empty["data"]["blocks"][1]["items"][0] == {"label": "占比", "value": 0, "total": 34, "ratio": 0.0}
+        await p.http.aclose()
+
+    asyncio.run(body())
+
+
+def rows_of_stops(p: Platform, rid: str) -> list[dict]:
+    from agent.results import rows_of
+
+    return rows_of(p.store.get(rid, owner="local"))

@@ -53,7 +53,7 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 5. **坐标统一 WGS84**（[ADR-0006](docs/adr/0006-wgs84-coordinates.md)），GeoJSON 顺序 [经度, 纬度]；系统内部的其他坐标系在钩子或系统接口内转换。
 6. **事件即真相**（[ADR-0007](docs/adr/0007-event-sourced-workbench.md)）。工作台只有一套 reducer（`web/src/store.ts`），实时事件和历史重放共用；需要重放的事件带递增 `seq` 并落盘。新增事件类型时同时改 `runtime.py`/`conversations.py`、`store.ts`，并更新 ARCHITECTURE 3.5 的事件表。
 7. **协议字段同步**：改动 WS 消息、信封、清单字段、视图规范时，同步更新 `docs/` 对应章节；规则编号（接入规则 R1.1 等、视图规范 V1.1 等）与代码校验提示一一对应，别改号，新规则追加新编号。
-8. **Agent 编排的界面只能来自视图规范**（[ADR-0014](docs/adr/0014-agent-composed-views.md)，[VIEW_SPEC](docs/VIEW_SPEC.md)）。模型只输出声明（组件 + `result_id` + 字段名），经 `canvas__compose` 走网关；不要让模型输出的 HTML / CSS / 脚本进入工作台页面，不要在规范里开放样式、数据行或手写数值（数字一律由平台从结果算出，`results.py` 一份实现），视图里不放写业务系统的入口（追问按钮只是替用户发一句话）。`view` 事件长期保存：渲染器要一直兼容旧 `spec_version`。
+8. **Agent 编排的界面只能来自视图规范**（[ADR-0014](docs/adr/0014-agent-composed-views.md)，[VIEW_SPEC](docs/VIEW_SPEC.md)；组件目录怎么扩、为什么不直接采用外部的生成式界面组件库见 [ADR-0015](docs/adr/0015-view-spec-v2-component-catalog.md)）。模型只输出声明（组件 + `result_id` + 字段名），经 `canvas__compose` 走网关；不要让模型输出的 HTML / CSS / 脚本进入工作台页面，不要在规范里开放样式、数据行或手写数值（数字一律由平台从结果算出，`results.py` 一份实现），视图里不放写业务系统的入口（追问按钮只是替用户发一句话）。`view` 事件长期保存：渲染器要一直兼容旧 `spec_version`。
 
 ## 常见改动怎么做
 
@@ -67,8 +67,8 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 | 改接入规则 / 清单字段 | `agent/manifest.py`（校验提示带规则编号）+ INTEGRATION_RULES 对应规则和第 10 节字段参考 + `tests/test_manifest.py` |
 | 新增能力来源 | `agent/providers/` 实现 `specs()` 与 `call()`，在 `gateway._dispatch` 按 `kind` 分发 |
 | 新增内置工具 | `providers/builtin_provider.py` |
-| 新增 / 改视图组件、视图规范的规则 | 按 VIEW_SPEC 第 9 节：`docs/VIEW_SPEC.md`（规则编号 V…）+ `agent/viewspec.py`（模型、给模型的扁平 schema、求值）+ `web/src/api.ts` 类型与 `web/src/components/view/`（渲染）+ `tests/test_viewspec.py`；改变已有字段含义时升 `spec_version`；重建 `web/dist` |
-| 改行筛选 / 聚合语义 | `agent/results.py`（`filter_rows`、`aggregate`、`group_aggregate`，视图求值和 `/api/results` 行查询共用，不要在前端另写一份）+ VIEW_SPEC 第 3 节 |
+| 新增 / 改视图组件、视图规范的规则 | 先过 ADR-0015 第 3 节的判断标准（数据能按引用绑定、不是写入口、有实际需求、现有组件拼不出来）；再按 VIEW_SPEC 第 9 节：`docs/VIEW_SPEC.md`（规则编号 V…，版本记录 V7.3）+ `agent/viewspec.py`（模型、给模型的扁平 schema、求值）+ `web/src/api.ts` 类型与 `web/src/components/view/`（渲染）+ `tests/test_viewspec.py`；新增组件类型或改变已有字段含义时升 `spec_version`；重建 `web/dist` |
+| 改行筛选 / 聚合 / 分桶语义 | `agent/results.py`（`filter_rows`、`aggregate`、`chart_data`、`time_groups`、`bin_groups`、`group_pick`，视图求值和 `/api/results` 行查询共用，不要在前端另写一份）+ VIEW_SPEC 第 3 节 |
 | 改桥接 SDK / 桥接协议 | `sdk/agent-bridge.js`（纯 JS，无需构建）+ `providers/bridge_provider.py`；参考实现是 `systems/fleet/static/map.html` 末尾；同步 ARCHITECTURE 3.4 与 INTEGRATION_RULES 第 5 节 |
 | 新增 / 改 REST 或 WS 接口 | `agent/server.py`；前端调用在 `web/src/api.ts`、`web/src/socket.ts`；同步 ARCHITECTURE 第 1 节和 3.5 节 |
 | 换模型接口 | `llm.py`，只需满足 `complete(messages, tools, on_delta=None)`；换了模型或改了提示词后跑 `python -m agent.evaluate`，结果记进开发日志 |

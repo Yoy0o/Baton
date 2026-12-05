@@ -26,7 +26,7 @@ export function ViewPanel({ views, selected, onSelect }: ViewPanelProps) {
             <>
               <div className="bt-empty-title">这次对话还没有视图</div>
               <div className="bt-empty-text">
-                让 Agent “做个看板”“画个图”“把这几项放在一起看”，它会用指标卡、图表、表格、点位图把结果编排在这里。
+                让 Agent “做个看板”“按小时画个图”“把这几项放在一起看”，它会用指标卡、图表、表格、点位图、明细卡、时间线把结果编排在这里。
               </div>
             </>
           }

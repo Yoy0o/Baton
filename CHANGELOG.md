@@ -11,6 +11,12 @@
 - 清单新增可选字段 `fields`（接入规则 R6.3）：声明字段的显示名和单位（`driver_id: 司机 ID`，或 `duration_min: {label: 停留时长, unit: 分钟}`）。工作台的预览表、确认卡片、结果页签用它做表头和图例。`GET /api/config` 新增 `field_labels`（合并后的总表）和 `systems[].fields`。三个模拟系统的清单已补上。
 
 - Agent 编排工作台展示（ADR-0014，[docs/VIEW_SPEC.md](docs/VIEW_SPEC.md)）：新内置工具 `canvas__compose`，按固定的视图规范把结果编排成一页视图——说明文字、指标卡、图表（比较 / 变化 / 占比）、表格、点位图，可带追问按钮。组件只按 `result_id` 和字段名绑定数据，筛选和统计由平台计算并回给模型；不合规范的编排被打回并附修正提示（错误码 `INVALID_VIEW`、`FIELD_NOT_FOUND`、`FIELD_NOT_NUMERIC`、`RESULT_NOT_SPATIAL`、`VIEW_TOO_LARGE`）。带着已有的 `view_id` 再调用一次即更新原视图。
+- 视图规范升到版本 2（ADR-0015，对照 OpenUI、A2UI、json-render、GPT-Vis 等生成式界面组件库补齐，仍只按 `result_id` 和字段名绑定、数值由平台计算）：
+  - 新组件 `callout` 提示条（`info` / `success` / `alert`）、`detail` 明细卡（一个对象的字段和值）、`timeline` 时间线（按时间字段排的事件）；
+  - 图表新增 `bucket` 时间分桶（`hour` / `day` / `week` / `month` / `hour_of_day` / `weekday`，按 `AGENT_TZ` 切，空桶保留）、`series_by` 多系列（条和柱堆叠、折线多条，最多 6 个系列）、`kind: distribution` 数值分布（可选 `bin` 区间宽度）；
+  - 指标卡新增 `total`（占比型指标：数值 / 总数、占比条和百分比）和 `group_by` + `pick`（分组后再取最大 / 最小 / 平均）；
+  - 新错误码 `FIELD_NOT_TIME`、`TOO_MANY_BUCKETS`；`view` 事件的 `spec_version` 为 2，版本 1 的事件照常显示；`GET /api/view-spec` 新增 `time_buckets`、`picks` 和对应的上限。
+  - `fleet` 的 `stops_board` 看板加了“超过 4 小时”的占比、每小时新增停留、停留时长分布（现在是 7 个组件）。
 - 工作台工作区新增“视图”页签，对话里显示可点击的视图卡片；图表可悬停读数、切换到表格，组件右上角可点开原始结果。
 - 工作台事件新增 `view`（可重放）：`view_id`、`spec_version`、`title`、`blocks`（规范字段 + 平台算出的 `data`）、`actions`、`created_at`；`tool_call_finished` 在编排成功时带 `view_id`。
 - `GET /api/results/{id}?format=rows` 新增可选参数 `where`（JSON 数组）、`sort_by`、`descending`、`limit`，返回值新增 `total`、`matched`。

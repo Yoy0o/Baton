@@ -114,9 +114,15 @@ def test_board_is_composed_from_the_view_spec(settings, transport):
         assert done["ok"] and done["view_id"] == view["view_id"]  # 执行过程里能从这一步打开视图
         started = next(e for e in events if e["type"] == "tool_call_started" and e["tool"] == "canvas__compose")
         assert started["title"] == "编排视图" and started["risk"] == "view" and started["system_title"] == "工作台画布"
-        assert view["title"] == "挂车停留看板" and [b["type"] for b in view["blocks"]] == ["stat", "chart", "chart", "map", "table"]
-        stat, share, bar, _, table = view["blocks"]
+        assert view["title"] == "挂车停留看板"
+        assert [b["type"] for b in view["blocks"]] == ["stat", "chart", "chart", "map", "chart", "chart", "table"]
+        stat, share, bar, _, hourly, dist, table = view["blocks"]
         assert [i["value"] for i in stat["data"]["items"]][:3] == [34, 6, 600]
+        # 版本 2 的字段（ADR-0015）：占比指标、按小时分桶、时长分布，数值同样由平台从同一个结果算出
+        over = stat["data"]["items"][4]
+        assert over["total"] == 34 and over["ratio"] == round(over["value"] / 34, 4) and view["spec_version"] == 2
+        assert hourly["bucket"] == "hour" and hourly["data"]["group_label"] == "开始停留（按小时）"
+        assert sum(pt["value"] for pt in hourly["data"]["series"]) == sum(pt["value"] for pt in dist["data"]["series"]) == 34
         assert share["kind"] == "share" and share["width"] == "full" and bar["width"] == "half"
         assert sum(pt["value"] for pt in bar["data"]["series"]) == 34
         assert table["data"]["columns"][2] == {"field": "duration_min", "label": "停留时长", "unit": "分钟"}
@@ -156,7 +162,7 @@ def test_board_through_openai_compatible_interface(settings, transport):
         events = await d.say(BOARD)
         assert tools_called(events) == ["fleet__search_stops", "canvas__compose"] and len(seen) == 3
         view = next(e for e in events if e["type"] == "view")
-        assert len(view["blocks"]) == 5 and view["blocks"][0]["data"]["items"][0]["value"] == 34
+        assert len(view["blocks"]) == 7 and view["blocks"][0]["data"]["items"][0]["value"] == 34
         compose = next(t for t in seen[0]["tools"] if t["function"]["name"] == "canvas__compose")
         assert compose["function"]["parameters"]["required"] == ["title", "blocks"]
         first = seen[0]["messages"][0]["content"]

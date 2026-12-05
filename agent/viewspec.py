@@ -19,6 +19,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable
+from datetime import timezone, tzinfo
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -26,23 +27,35 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .contracts import ToolError
 from .results import (
     AGG_OPS,
+    BUCKET_LABELS,
+    MAX_BUCKETS,
+    PICK_OPS,
+    SERIES_LIMIT,
+    TIME_BUCKETS,
     WHERE_OPS,
     Result,
     ResultStore,
     aggregate,
+    chart_data,
     field_names,
     filter_rows,
-    group_aggregate,
+    group_pick,
     has_coords,
     has_numbers,
+    has_times,
     is_spatial,
     require_fields,
     rows_of,
+    sort_rows,
 )
 
-VIEW_SPEC_VERSION = 1  # 写进 view 事件；事件长期保存，渲染器要一直能渲染旧版本（V7.1）
+# 写进 view 事件；事件长期保存，渲染器要一直能渲染旧版本（V7.1）。
+# 2：新增 callout、detail、timeline 三种组件（ADR-0015）；版本 1 的事件是版本 2 的子集，含义没有变。
+VIEW_SPEC_VERSION = 2
 VIEW_ID_RE = re.compile(r"^view_[0-9a-f]{8}$")
-BLOCK_TYPES = ("text", "stat", "chart", "table", "map")
+BLOCK_TYPES = ("text", "stat", "chart", "table", "map", "callout", "detail", "timeline")
+CHART_KINDS = ("bar", "line", "share", "distribution")
+CALLOUT_TONES = ("info", "success", "alert")  # 没有黄色警示：琥珀色在工作台里只表示写操作和确认（V6.2）
 MAX_BLOCKS = 12
 MAX_ACTIONS = 4
 MAX_WHERE = 3
@@ -51,13 +64,24 @@ DEFAULT_CHART_LIMIT = 12
 SHARE_LIMIT = 6  # 占比图最多几类：再多相邻的份额就分不清了，其余合并为“其他”
 TABLE_COLUMNS = 12
 TABLE_ROWS = 500
-DEFAULT_WIDTH = {"text": "full", "stat": "full", "table": "full", "chart": "half", "map": "half"}
+DETAIL_FIELDS = 12
+DETAIL_TEXT = 300  # 明细卡里单个文本值的长度上限，超出的截断（完整内容在原始结果里）
+TIMELINE_ROWS = 50
+DEFAULT_TIMELINE_ROWS = 20
+DEFAULT_WIDTH = {
+    "text": "full", "stat": "full", "table": "full", "chart": "half", "map": "half",
+    "callout": "full", "detail": "half", "timeline": "half",
+}
+PICK_LABELS = {"max": "最大", "min": "最小", "avg": "平均"}
 OP_LABELS = {"count": "数量", "distinct": "去重数", "sum": "合计", "avg": "平均", "min": "最小", "max": "最大"}
 
 AggOp = Literal["count", "distinct", "sum", "avg", "min", "max"]
 WhereOp = Literal["eq", "ne", "gt", "gte", "lt", "lte", "in", "contains"]
 Width = Literal["full", "half", "third"]
+Bucket = Literal["hour", "day", "week", "month", "hour_of_day", "weekday"]
+Pick = Literal["max", "min", "avg"]
 assert set(AggOp.__args__) == set(AGG_OPS) and set(WhereOp.__args__) == set(WHERE_OPS)  # type: ignore[attr-defined]
+assert set(Bucket.__args__) == set(TIME_BUCKETS) and set(Pick.__args__) == set(PICK_OPS)  # type: ignore[attr-defined]
 
 # 字段显示名的查询函数：给出系统名（可空），返回 字段名 → {label, unit?}（网关的 field_labels，接入规则 R6.3）
 Labels = Callable[[str | None], dict[str, dict[str, Any]]]
@@ -113,11 +137,28 @@ class TextBlock(_Block):
     content: str = Field(min_length=1, max_length=800)
 
 
+class Total(Metric):
+    """占比型指标的分母（V4.2）：与分子同一个结果，自己的聚合和筛选。"""
+
+    where: Where = Field(default_factory=list)
+
+
 class StatItem(Metric):
     label: str = Field(min_length=1, max_length=16)
     result_id: str = Field(min_length=1, max_length=40)
     where: Where = Field(default_factory=list)
     unit: str | None = Field(default=None, max_length=8)
+    total: Total | None = None  # 给出时显示“数值 / 总数”和占比（完成率、超时率）
+    group_by: str | None = Field(default=None, min_length=1, max_length=60)  # 与 pick 一起：分组后再聚合
+    pick: Pick | None = None
+
+    @model_validator(mode="after")
+    def _check_shape(self) -> StatItem:
+        if (self.group_by is None) != (self.pick is None):
+            raise ValueError("group_by 和 pick 要一起给：先按 group_by 分组、每组按 op 计算，再取 pick（max / min / avg）（V4.2）")
+        if self.total is not None and self.group_by is not None:
+            raise ValueError("total（占比）和 group_by + pick（分组后再聚合）不能用在同一个指标上，拆成两个指标（V4.2）")
+        return self
 
 
 class StatBlock(_Block):
@@ -127,7 +168,7 @@ class StatBlock(_Block):
 
 class ChartBlock(_Block):
     type: Literal["chart"]
-    kind: Literal["bar", "line", "share"]
+    kind: Literal["bar", "line", "share", "distribution"]
     result_id: str = Field(min_length=1, max_length=40)
     group_by: str = Field(min_length=1, max_length=60)
     value: Metric = Field(default_factory=Metric)
@@ -135,6 +176,9 @@ class ChartBlock(_Block):
     sort: Literal["value", "label"] | None = None  # 默认：bar / share 按数值从大到小，line 按类别
     limit: int | None = Field(default=None, ge=2, le=30)
     unit: str | None = Field(default=None, max_length=8)
+    bucket: Bucket | None = None  # group_by 是时间字段时按它分桶（V3.6）
+    series_by: str | None = Field(default=None, min_length=1, max_length=60)  # 第二个分组字段：多系列（V4.3）
+    bin: float | None = Field(default=None, gt=0)  # distribution 的区间宽度，不给则平台取整
 
     @model_validator(mode="after")
     def _check(self) -> ChartBlock:
@@ -142,6 +186,17 @@ class ChartBlock(_Block):
             raise ValueError("share 表示各部分占整体的比例，value.op 只能是 count 或 sum；比较平均值、最大值请用 bar（V4.3）")
         if self.kind == "share" and self.limit and self.limit > SHARE_LIMIT:
             raise ValueError(f"share 最多 {SHARE_LIMIT} 类，limit 不能超过 {SHARE_LIMIT}；类别多请用 bar（V4.3）")
+        if self.kind == "distribution" and (self.value.op != "count" or self.value.field):
+            raise ValueError("distribution 看的是 group_by 这个数值字段落在各区间的行数，不要给 value；要比较各类别的数值请用 bar（V4.3）")
+        if self.bin is not None and self.kind != "distribution":
+            raise ValueError("bin 只用于 distribution；按时间分桶请用 bucket（V4.3）")
+        if self.kind in ("share", "distribution") and (self.bucket or self.series_by):
+            raise ValueError(f"{self.kind} 不支持 bucket 和 series_by；随时间的变化用 line，多系列用 bar 或 line（V4.3）")
+        if self.series_by is not None:
+            if self.series_by == self.group_by:
+                raise ValueError("series_by 不能和 group_by 是同一个字段（V4.3）")
+            if self.kind == "bar" and self.value.op not in ("count", "sum"):
+                raise ValueError("bar 的多系列画成堆叠条，value.op 只能是 count 或 sum；比较各系列的平均值、最大值请用 line（V4.3）")
         return self
 
 
@@ -168,7 +223,48 @@ class MapBlock(_Block):
     where: Where = Field(default_factory=list)
 
 
-Block = Annotated[TextBlock | StatBlock | ChartBlock | TableBlock | MapBlock, Field(discriminator="type")]
+class CalloutBlock(_Block):
+    """提示条（V4.6）：一句需要用户先看到的结论或提醒。只有文字，没有数据绑定。"""
+
+    type: Literal["callout"]
+    content: str = Field(min_length=1, max_length=200)
+    tone: Literal["info", "success", "alert"] = "info"
+
+
+class DetailBlock(_Block):
+    """明细卡（V4.7）：一个对象的字段名和值——结果里符合条件的第一行。"""
+
+    type: Literal["detail"]
+    result_id: str = Field(min_length=1, max_length=40)
+    fields: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=DETAIL_FIELDS)
+    where: Where = Field(default_factory=list)
+    sort_by: str | None = Field(default=None, min_length=1, max_length=60)
+    descending: bool = False
+
+    @model_validator(mode="after")
+    def _check(self) -> DetailBlock:
+        if len(set(self.fields)) != len(self.fields):
+            raise ValueError("fields 里有重复的字段（V4.7）")
+        return self
+
+
+class TimelineBlock(_Block):
+    """时间线（V4.8）：结果里的行按时间字段排成一列事件。"""
+
+    type: Literal["timeline"]
+    result_id: str = Field(min_length=1, max_length=40)
+    time_field: str = Field(min_length=1, max_length=60)
+    label_field: str = Field(min_length=1, max_length=60)
+    note_field: str | None = Field(default=None, min_length=1, max_length=60)
+    where: Where = Field(default_factory=list)
+    descending: bool = False  # 默认从早到晚
+    limit: int | None = Field(default=None, ge=1, le=TIMELINE_ROWS)
+
+
+Block = Annotated[
+    TextBlock | StatBlock | ChartBlock | TableBlock | MapBlock | CalloutBlock | DetailBlock | TimelineBlock,
+    Field(discriminator="type"),
+]
 
 
 class Action(_Strict):
@@ -222,18 +318,33 @@ COMPOSE_SCHEMA: dict[str, Any] = {
             "description": (
                 "组件，按顺序从左到右、从上到下排列。各类型的字段——"
                 "text: content；"
-                "stat: items[{label, result_id, op, field?, where?, unit?}]（1–6 个指标）；"
-                "chart: kind, result_id, group_by, value{op, field?}, where?, sort?, limit?, unit?；"
+                "callout: content, tone?；"
+                "stat: items[{label, result_id, op, field?, where?, unit?, total?, group_by?+pick?}]（1–6 个指标）；"
+                "chart: kind, result_id, group_by, value{op, field?}, where?, bucket?, series_by?, sort?, limit?, unit?, bin?；"
                 "table: result_id, columns?, where?, sort_by?, descending?, limit?；"
-                "map: result_id（须含坐标）, color_by?, where?"
+                "map: result_id（须含坐标）, color_by?, where?；"
+                "detail: result_id, fields?, where?, sort_by?, descending?；"
+                "timeline: result_id, time_field, label_field, note_field?, where?, descending?, limit?"
             ),
             "items": {
                 "type": "object",
                 "properties": {
-                    "type": {"type": "string", "enum": list(BLOCK_TYPES), "description": "text 说明文字 / stat 指标卡 / chart 图表 / table 表格 / map 点位图"},
+                    "type": {
+                        "type": "string",
+                        "enum": list(BLOCK_TYPES),
+                        "description": (
+                            "text 说明文字 / stat 指标卡 / chart 图表 / table 表格 / map 点位图 / "
+                            "callout 提示条（一句要先看到的结论或提醒）/ detail 明细卡（一个对象的各个字段）/ timeline 时间线（按时间排的事件）"
+                        ),
+                    },
                     "title": {"type": "string", "maxLength": 30, "description": "组件标题，可选"},
-                    "width": {"type": "string", "enum": ["full", "half", "third"], "description": "占一行的全部 / 一半 / 三分之一；默认 chart、map 为 half，其余 full"},
-                    "content": {"type": "string", "maxLength": 800, "description": "text：Markdown 文字。只写说明和结论，不要抄数据"},
+                    "width": {
+                        "type": "string",
+                        "enum": ["full", "half", "third"],
+                        "description": "占一行的全部 / 一半 / 三分之一；默认 chart、map、detail、timeline 为 half，其余 full",
+                    },
+                    "content": {"type": "string", "maxLength": 800, "description": "text：Markdown 文字；callout：一句话，最多 200 字。只写说明和结论，不要抄数据"},
+                    "tone": {"type": "string", "enum": list(CALLOUT_TONES), "description": "callout：info 说明（默认）/ success 正常、达标 / alert 需要处理的问题"},
                     "items": {
                         "type": "array",
                         "minItems": 1,
@@ -248,17 +359,36 @@ COMPOSE_SCHEMA: dict[str, Any] = {
                                 "field": {"type": "string", "description": "对哪个字段计算；count 可不给"},
                                 "where": _WHERE_SCHEMA,
                                 "unit": {"type": "string", "maxLength": 8, "description": "单位，如 人、分钟；不给时取字段自带的单位"},
+                                "total": {
+                                    "type": "object",
+                                    "description": "占比型指标的分母（同一个结果），给出后显示“数值 / 总数”和百分比。如超时率：op=count + where 超时条件，total={\"op\": \"count\"}",
+                                    "properties": {"op": _OP_SCHEMA, "field": {"type": "string"}, "where": _WHERE_SCHEMA},
+                                    "required": ["op"],
+                                },
+                                "group_by": {"type": "string", "description": "与 pick 一起给：先按这个字段分组、每组按 op 计算，再取 pick。如“最大的一组有多少人”：op=count, group_by=group, pick=max"},
+                                "pick": {"type": "string", "enum": list(PICK_OPS), "description": "各组之间取最大 / 最小 / 平均"},
                             },
                             "required": ["label", "result_id", "op"],
                         },
                     },
                     "kind": {
                         "type": "string",
-                        "enum": ["bar", "line", "share"],
-                        "description": "chart：bar 比较各类别；line 看随有序类别（如日期、时段）的变化；share 看占比——用户说“饼图”“占比”“构成”时用它，只能 count / sum，最多 6 类",
+                        "enum": list(CHART_KINDS),
+                        "description": (
+                            "chart：bar 比较各类别；line 看随有序类别（如日期、时段）的变化；"
+                            "share 看占比——用户说“饼图”“占比”“构成”时用它，只能 count / sum，最多 6 类，画成分段条；"
+                            "distribution 看一个数值字段的分布（直方图）：group_by 填这个数值字段，不给 value"
+                        ),
                     },
-                    "result_id": {"type": "string", "description": "chart / table / map 绑定的结果"},
-                    "group_by": {"type": "string", "description": "chart：按哪个字段分组（横轴 / 扇区）"},
+                    "result_id": {"type": "string", "description": "chart / table / map / detail / timeline 绑定的结果"},
+                    "group_by": {"type": "string", "description": "chart：按哪个字段分组（横轴 / 扇区）；字段值是列表时按元素分别计入"},
+                    "bucket": {
+                        "type": "string",
+                        "enum": list(TIME_BUCKETS),
+                        "description": "chart（bar / line）：group_by 是时间字段时按它分桶。“按小时 / 按天统计”用 hour / day / week / month；看一天里哪个时段多用 hour_of_day，看星期几用 weekday。最多 60 个桶",
+                    },
+                    "series_by": {"type": "string", "description": "chart（bar / line）：再按这个字段分成多个系列（最多 6 个）。bar 画成堆叠条（只能 count / sum），line 画成多条线"},
+                    "bin": {"type": "number", "description": "chart（distribution）：区间宽度，可选；不给则平台取整"},
                     "value": {
                         "type": "object",
                         "description": "chart：每组算什么，默认 {\"op\": \"count\"}",
@@ -267,12 +397,26 @@ COMPOSE_SCHEMA: dict[str, Any] = {
                     },
                     "where": _WHERE_SCHEMA,
                     "sort": {"type": "string", "enum": ["value", "label"], "description": "chart：按数值从大到小，或按类别名；默认 bar / share 按数值，line 按类别名"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": TABLE_ROWS, "description": "chart：最多几类（2–30，默认 12，超出的合并为“其他”）；table：最多几行（1–500）"},
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": TABLE_ROWS,
+                        "description": "chart：最多几类（2–30，默认 12，超出的合并为“其他”；给了 bucket 或 distribution 时不起作用）；table：最多几行（1–500）；timeline：最多几条（1–50，默认 20）",
+                    },
                     "unit": {"type": "string", "maxLength": 8, "description": "chart：数值单位，可选"},
                     "columns": {"type": "array", "maxItems": TABLE_COLUMNS, "items": {"type": "string"}, "description": "table：显示哪些字段、按什么顺序；不给则显示前 12 个字段"},
-                    "sort_by": {"type": "string", "description": "table：按哪个字段排序"},
-                    "descending": {"type": "boolean", "description": "table：是否从大到小"},
+                    "sort_by": {"type": "string", "description": "table：按哪个字段排序；detail：取排序后的第一行"},
+                    "descending": {"type": "boolean", "description": "table / detail：是否从大到小；timeline：是否从晚到早（默认从早到晚）"},
                     "color_by": {"type": "string", "description": "map：按该字段分类着色，如 group、customer"},
+                    "fields": {
+                        "type": "array",
+                        "maxItems": DETAIL_FIELDS,
+                        "items": {"type": "string"},
+                        "description": "detail：显示哪些字段、按什么顺序；不给则显示前 12 个字段。显示的是 where / sort_by 之后的第一行",
+                    },
+                    "time_field": {"type": "string", "description": "timeline：时间字段（ISO 8601 文本），按它排序"},
+                    "label_field": {"type": "string", "description": "timeline：每条事件显示哪个字段作标题，如 asset_id、name"},
+                    "note_field": {"type": "string", "description": "timeline：标题下面的补充字段，可选，如 address"},
                 },
                 "required": ["type"],
             },
@@ -303,6 +447,7 @@ COMPOSE_EXAMPLE = {
             ],
         },
         {"type": "chart", "kind": "bar", "title": "各客户停留数", "result_id": "res_1a2b3c4d", "group_by": "customer", "value": {"op": "count"}},
+        {"type": "chart", "kind": "line", "title": "每小时新增停留", "result_id": "res_1a2b3c4d", "group_by": "started_at", "bucket": "hour"},
         {"type": "map", "title": "停留位置", "result_id": "res_1a2b3c4d", "color_by": "customer"},
         {"type": "table", "result_id": "res_1a2b3c4d", "columns": ["asset_id", "customer", "duration_min"], "sort_by": "duration_min", "descending": True},
     ],
@@ -316,15 +461,21 @@ def catalog() -> dict[str, Any]:
         "blocks": [
             {"type": "text", "title": "说明文字", "data": False, "default_width": DEFAULT_WIDTH["text"]},
             {"type": "stat", "title": "指标卡", "data": True, "default_width": DEFAULT_WIDTH["stat"]},
-            {"type": "chart", "title": "图表", "data": True, "default_width": DEFAULT_WIDTH["chart"], "kinds": ["bar", "line", "share"]},
+            {"type": "chart", "title": "图表", "data": True, "default_width": DEFAULT_WIDTH["chart"], "kinds": list(CHART_KINDS)},
             {"type": "table", "title": "表格", "data": True, "default_width": DEFAULT_WIDTH["table"]},
             {"type": "map", "title": "点位图", "data": True, "default_width": DEFAULT_WIDTH["map"]},
+            {"type": "callout", "title": "提示条", "data": False, "default_width": DEFAULT_WIDTH["callout"], "tones": list(CALLOUT_TONES)},
+            {"type": "detail", "title": "明细卡", "data": True, "default_width": DEFAULT_WIDTH["detail"]},
+            {"type": "timeline", "title": "时间线", "data": True, "default_width": DEFAULT_WIDTH["timeline"]},
         ],
         "aggregations": dict(OP_LABELS),
         "where_ops": list(WHERE_OPS),
+        "time_buckets": dict(BUCKET_LABELS),
+        "picks": dict(PICK_LABELS),
         "limits": {
             "blocks": MAX_BLOCKS, "actions": MAX_ACTIONS, "where": MAX_WHERE, "stat_items": 6,
-            "chart_categories": 30, "share_categories": SHARE_LIMIT, "table_columns": TABLE_COLUMNS, "table_rows": TABLE_ROWS,
+            "chart_categories": 30, "share_categories": SHARE_LIMIT, "chart_buckets": MAX_BUCKETS, "chart_series": SERIES_LIMIT,
+            "table_columns": TABLE_COLUMNS, "table_rows": TABLE_ROWS, "detail_fields": DETAIL_FIELDS, "timeline_rows": TIMELINE_ROWS,
             "view_bytes": MAX_VIEW_BYTES,
         },
         "schema": COMPOSE_SCHEMA,
@@ -334,10 +485,14 @@ def catalog() -> dict[str, Any]:
 
 # ---------------------------------------------------------------- 3. 解析与报错
 
-_BLOCK_RULE = {"text": "V4.1", "stat": "V4.2", "chart": "V4.3", "table": "V4.4", "map": "V4.5"}
+_BLOCK_RULE = {
+    "text": "V4.1", "stat": "V4.2", "chart": "V4.3", "table": "V4.4", "map": "V4.5",
+    "callout": "V4.6", "detail": "V4.7", "timeline": "V4.8",
+}
 _TYPE_NAMES = {
     "string_type": "文本", "int_type": "整数", "int_parsing": "整数", "bool_type": "true / false", "bool_parsing": "true / false",
     "list_type": "列表", "dict_type": "对象", "model_type": "对象", "model_attributes_type": "对象",
+    "float_type": "数字", "float_parsing": "数字",
 }
 
 
@@ -354,6 +509,8 @@ def _rule(loc: tuple[Any, ...]) -> str:
             return "V2.1"
         if names[-1] == "width":
             return "V2.2"
+        if names[-1] == "bucket":
+            return "V3.6"
         if names[-1] in ("op", "field") or (names[1] == "chart" and "value" in names[2:]):  # 聚合：指标项、图表的 value
             return "V3.3"
         return _BLOCK_RULE.get(names[1], "V1.2")
@@ -409,6 +566,8 @@ def explain(e: ValidationError, limit: int = 4, prefix: tuple[Any, ...] = ()) ->
             text = f"{name} 至少 {ctx.get('min_length')} 项"
         elif kind in ("greater_than_equal", "less_than_equal"):
             text = f"{name} 须{'不小于' if kind.startswith('greater') else '不大于'} {ctx.get('ge', ctx.get('le'))}"
+        elif kind == "greater_than":
+            text = f"{name} 须大于 {ctx.get('gt')}"
         elif kind in _TYPE_NAMES:
             text = f"{name} 应为{_TYPE_NAMES[kind]}"
         elif kind == "value_error":
@@ -431,7 +590,7 @@ def parse(args: dict[str, Any]) -> ViewSpec:
         raise ToolError(
             "INVALID_VIEW",
             "视图不符合规范：" + "；".join(explain(e)),
-            "对照 canvas__compose 的参数说明修正后重试：组件只能是 text、stat、chart、table、map，数据组件只写 result_id 和字段名",
+            f"对照 canvas__compose 的参数说明修正后重试：组件只能是 {'、'.join(BLOCK_TYPES)}，数据组件只写 result_id 和字段名",
         ) from None
 
 
@@ -454,8 +613,8 @@ def _unit(meta: dict[str, dict[str, Any]], name: str | None) -> str | None:
 class _Binder:
     """一次编排里的结果读取：同一个 result_id 只取一次、只转换一次行。"""
 
-    def __init__(self, store: ResultStore, owner: str, labels: Labels):
-        self.store, self.owner, self.labels = store, owner, labels
+    def __init__(self, store: ResultStore, owner: str, labels: Labels, tz: tzinfo):
+        self.store, self.owner, self.labels, self.tz = store, owner, labels, tz
         self._cache: dict[str, tuple[Result, list[dict[str, Any]], dict[str, dict[str, Any]]]] = {}
 
     def get(self, result_id: str) -> tuple[Result, list[dict[str, Any]], dict[str, dict[str, Any]]]:
@@ -479,6 +638,16 @@ class _Binder:
                 "改用 count 或 distinct，或换一个数值字段",
             )
 
+    def timed(self, result_id: str, field: str, rule: str) -> None:
+        """时间分桶、时间线要求字段里有读得出来的时间（ISO 8601 文本）：按整个结果判断，不受筛选影响。"""
+        res, rows, _ = self.get(result_id)
+        if not has_times(rows, field, self.tz):
+            raise ToolError(
+                "FIELD_NOT_TIME",
+                f"结果 {res.id} 的字段 {field} 不是时间（需要 ISO 8601 文本，如 2026-12-05T08:30:00+08:00）（{rule}）",
+                "换成时间字段；不是时间的字段直接用 group_by 分组，不要给 bucket",
+            )
+
 
 def _prune(value: Any) -> Any:
     """去掉没填的可选项（空列表、不排序时的 descending），事件里只留有内容的字段。"""
@@ -486,6 +655,13 @@ def _prune(value: Any) -> Any:
         return {k: _prune(v) for k, v in value.items() if v != [] and not (k == "descending" and v is False)}
     if isinstance(value, list):
         return [_prune(v) for v in value]
+    return value
+
+
+def _clip(value: Any) -> Any:
+    """明细卡里的值：过长的文本截断，其余照原样（列表、数字、布尔）。"""
+    if isinstance(value, str) and len(value) > DETAIL_TEXT:
+        return value[:DETAIL_TEXT] + "…"
     return value
 
 
@@ -503,30 +679,69 @@ def _eval_block(block: Any, bind: _Binder) -> tuple[dict[str, Any], dict[str, An
     if isinstance(block, StatBlock):
         items = []
         for it in block.items:
-            _, rows, meta = bind.rows(it.result_id, it.where, [it.field])
+            _, rows, meta = bind.rows(it.result_id, it.where, [it.field, it.group_by])
             bind.numeric(it.result_id, it)
             unit = it.unit or (_unit(meta, it.field) if it.op in ("sum", "avg", "min", "max") else None)
-            items.append({"value": aggregate(rows, it.op, it.field), **({"unit": unit} if unit else {})})
+            computed: dict[str, Any] = {}
+            if it.group_by and it.pick:  # 分组后再聚合：最大的一组有多少、平均每组多少
+                computed["value"], group = group_pick(rows, it.group_by, it.op, it.field, it.pick)
+                if group is not None:
+                    computed["group"] = group
+            else:
+                computed["value"] = aggregate(rows, it.op, it.field)
+            if unit:
+                computed["unit"] = unit
+            if it.total is not None:  # 占比：分母与分子来自同一个结果，各自筛选
+                _, base, _ = bind.rows(it.result_id, it.total.where, [it.total.field])
+                bind.numeric(it.result_id, it.total)
+                total = aggregate(base, it.total.op, it.total.field)
+                computed["total"] = total
+                computed["ratio"] = round(computed["value"] / total, 4) if total and computed["value"] is not None else None
+            items.append(computed)
         out["data"] = {"items": items}
         brief["items"] = [{"label": it.label, **computed} for it, computed in zip(block.items, items, strict=True)]
     elif isinstance(block, ChartBlock):
-        _, rows, meta = bind.rows(block.result_id, block.where, [block.group_by, block.value.field])
+        _, rows, meta = bind.rows(block.result_id, block.where, [block.group_by, block.value.field, block.series_by])
         bind.numeric(block.result_id, block.value)
-        sort = block.sort or ("label" if block.kind == "line" else "value")
-        limit = block.limit or (SHARE_LIMIT if block.kind == "share" else DEFAULT_CHART_LIMIT)
-        series, omitted = group_aggregate(rows, block.group_by, block.value.op, block.value.field, sort=sort, limit=limit)
+        if block.bucket:
+            bind.timed(block.result_id, block.group_by, "V3.6")
+        if block.kind == "distribution" and not has_numbers(bind.get(block.result_id)[1], block.group_by):
+            raise ToolError(
+                "FIELD_NOT_NUMERIC",
+                f"结果 {block.result_id} 的字段 {block.group_by} 没有数值，不能看分布（V4.3）",
+                "distribution 的 group_by 要填数值字段；按类别比较数量请用 bar",
+            )
+        computed = chart_data(
+            rows,
+            block.group_by,
+            block.value.op,
+            block.value.field,
+            sort=block.sort or ("label" if block.kind == "line" else "value"),
+            limit=block.limit or (SHARE_LIMIT if block.kind == "share" else DEFAULT_CHART_LIMIT),
+            bucket=block.bucket,
+            bins=block.kind == "distribution",
+            bin_width=block.bin,
+            series_by=block.series_by,
+            tz=bind.tz,
+        )
         field = block.value.field
         measure = OP_LABELS["count"] if block.value.op == "count" else f"{_label(meta, field or '')}{OP_LABELS[block.value.op]}"
+        # 分布图的横轴是数值字段本身，单位跟着它；其余图表的单位跟着被统计的字段
         unit = block.unit or (_unit(meta, field) if block.value.op in ("sum", "avg", "min", "max") else None)
+        group_label = _label(meta, block.group_by)
+        if block.bucket:
+            group_label += f"（{BUCKET_LABELS[block.bucket]}）"
+        elif block.kind == "distribution" and _unit(meta, block.group_by):
+            group_label += f"（{_unit(meta, block.group_by)}）"
         out["data"] = {
-            "series": series,
-            "group_label": _label(meta, block.group_by),
+            **computed,
+            "group_label": group_label,
             "value_label": measure,
             "rows": len(rows),
+            **({"series_label": _label(meta, block.series_by)} if block.series_by else {}),
             **({"unit": unit} if unit else {}),
-            **({"omitted": omitted} if omitted else {}),
         }
-        brief.update({"series": series, **({"omitted": omitted} if omitted else {})})
+        brief.update(computed)
     elif isinstance(block, TableBlock):
         res, rows, meta = bind.rows(block.result_id, block.where, [*block.columns, block.sort_by])
         columns = block.columns or (res.fields or field_names(bind.get(block.result_id)[1]))[:TABLE_COLUMNS]
@@ -548,16 +763,44 @@ def _eval_block(block: Any, bind: _Binder) -> tuple[dict[str, Any], dict[str, An
         points = sum(1 for r in rows if has_coords(r))
         out["data"] = {"points": points, **({"color_label": _label(meta, block.color_by)} if block.color_by else {})}
         brief["points"] = points
+    elif isinstance(block, DetailBlock):
+        res, rows, meta = bind.rows(block.result_id, block.where, [*block.fields, block.sort_by])
+        if block.sort_by:
+            rows = sort_rows(rows, block.sort_by, block.descending)
+        fields = block.fields or (res.fields or field_names(bind.get(block.result_id)[1]))[:DETAIL_FIELDS]
+        row = rows[0] if rows else None
+        # 一行的值随事件保存（量小，结果过期后仍看得到）；值照抄结果，过长的文本截断
+        items = [
+            {"field": f, "label": _label(meta, f), **({"unit": _unit(meta, f)} if _unit(meta, f) else {}), "value": _clip(row.get(f))}
+            for f in (fields if row is not None else [])
+        ]
+        out["data"] = {"items": items, "matched": len(rows)}
+        brief.update({"matched": len(rows), "values": {it["field"]: it["value"] for it in items}})
+    elif isinstance(block, TimelineBlock):
+        _, rows, meta = bind.rows(block.result_id, block.where, [block.time_field, block.label_field, block.note_field])
+        bind.timed(block.result_id, block.time_field, "V4.8")
+        shown = min(len(rows), block.limit or DEFAULT_TIMELINE_ROWS)
+        out["data"] = {
+            "rows": shown,
+            "matched": len(rows),
+            "time_label": _label(meta, block.time_field),
+            "label_label": _label(meta, block.label_field),
+            **({"note_label": _label(meta, block.note_field)} if block.note_field else {}),
+        }
+        brief.update({"rows": shown, "matched": len(rows)})
     return out, brief
 
 
-def evaluate(spec: ViewSpec, store: ResultStore, owner: str, labels: Labels) -> tuple[dict[str, Any], dict[str, Any]]:
+def evaluate(
+    spec: ViewSpec, store: ResultStore, owner: str, labels: Labels, tz: tzinfo = timezone.utc
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """把规范绑定到结果仓库，返回（`view` 事件的内容，给模型看的简报）。
 
-    指标和图表在这里算好、随事件保存；表格和点位图只保存引用，工作台打开时再读结果（V3.5）。
-    任何一处绑定有问题（结果不存在、字段不存在、不是数值、没有坐标）整份视图都不生成——半张看板比没有更容易误导。
+    指标、图表、明细卡在这里算好、随事件保存；表格、点位图、时间线只保存引用，工作台打开时再读结果（V3.5）。
+    任何一处绑定有问题（结果不存在、字段不存在、不是数值、不是时间、没有坐标）整份视图都不生成——半张看板比没有更容易误导。
+    tz：时间分桶按哪个时区切（平台时区，`settings.tzinfo`）。
     """
-    bind = _Binder(store, owner, labels)
+    bind = _Binder(store, owner, labels, tz)
     blocks, briefs = [], []
     for i, block in enumerate(spec.blocks):
         try:
@@ -579,7 +822,7 @@ def evaluate(spec: ViewSpec, store: ResultStore, owner: str, labels: Labels) -> 
         raise ToolError(
             "VIEW_TOO_LARGE",
             f"视图过大（{size // 1024} KB，上限 {MAX_VIEW_BYTES // 1024} KB）（V1.4）",
-            "减少组件数量，或调小图表的 limit",
+            "减少组件数量，或调小图表的 limit、用更粗的 bucket",
         )
     return view, {"view_id": view["view_id"], "blocks": briefs}
 

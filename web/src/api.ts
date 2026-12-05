@@ -176,21 +176,38 @@ export interface TextBlock extends BlockBase {
 
 export interface StatBlock extends BlockBase {
   type: 'stat';
-  items: { label: string; result_id: string; op: string; field?: string }[];
-  data: { items: { value: number | null; unit?: string }[] };
+  items: { label: string; result_id: string; op: string; field?: string; group_by?: string; pick?: 'max' | 'min' | 'avg' }[];
+  /** total / ratio：占比型指标的分母和占比；group：分组后取最大 / 最小时取到的是哪一组（规范版本 2） */
+  data: { items: { value: number | null; unit?: string; total?: number | null; ratio?: number | null; group?: string }[] };
 }
 
 export interface ChartPoint {
   label: string;
   value: number | null;
+  /** 多系列时每个系列的数值，与 data.series_names 一一对应 */
+  parts?: (number | null)[];
 }
 
 export interface ChartBlock extends BlockBase {
   type: 'chart';
-  kind: 'bar' | 'line' | 'share';
+  kind: 'bar' | 'line' | 'share' | 'distribution';
   result_id: string;
   group_by: string;
-  data: { series: ChartPoint[]; group_label: string; value_label: string; unit?: string; omitted?: number; rows: number };
+  bucket?: string;
+  series_by?: string;
+  data: {
+    series: ChartPoint[];
+    group_label: string;
+    value_label: string;
+    unit?: string;
+    omitted?: number;
+    rows: number;
+    series_names?: string[];
+    series_label?: string;
+    series_omitted?: number;
+    /** 读不出时间 / 数值而没计入的行数（时间分桶、分布） */
+    skipped?: number;
+  };
 }
 
 export interface TableBlock extends BlockBase {
@@ -211,13 +228,39 @@ export interface MapBlock extends BlockBase {
   data: { points: number; color_label?: string };
 }
 
+export interface CalloutBlock extends BlockBase {
+  type: 'callout';
+  content: string;
+  tone?: 'info' | 'success' | 'alert';
+}
+
+export interface DetailBlock extends BlockBase {
+  type: 'detail';
+  result_id: string;
+  where?: ViewCondition[];
+  /** 一行的值在编排时取好、随事件保存（结果过期后仍看得到） */
+  data: { items: { field: string; label: string; unit?: string; value: unknown }[]; matched: number };
+}
+
+export interface TimelineBlock extends BlockBase {
+  type: 'timeline';
+  result_id: string;
+  time_field: string;
+  label_field: string;
+  note_field?: string;
+  where?: ViewCondition[];
+  descending?: boolean;
+  limit?: number;
+  data: { rows: number; matched: number; time_label: string; label_label: string; note_label?: string };
+}
+
 /** 目录之外的类型：旧版工作台打开新版规范的事件时会遇到。 */
 export interface UnknownBlock extends BlockBase {
   type: string;
   [key: string]: unknown;
 }
 
-export type ViewBlock = TextBlock | StatBlock | ChartBlock | TableBlock | MapBlock;
+export type ViewBlock = TextBlock | StatBlock | ChartBlock | TableBlock | MapBlock | CalloutBlock | DetailBlock | TimelineBlock;
 
 export interface ViewAction {
   label: string;
