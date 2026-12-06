@@ -3,7 +3,7 @@ import xZhCN from '@ant-design/x/es/locale/zh_CN';
 import { App as AntApp, Button, Drawer, Result, theme as antdTheme } from 'antd';
 import zhCN from 'antd/es/locale/zh_CN';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { api, type AgentEvent, type AppConfig, type Bridges, type ConversationMeta, type FeedbackValue } from './api';
+import { api, type AgentEvent, type AppConfig, type Bridges, type ConversationMeta, type FeedbackValue, type WorkbenchSight } from './api';
 import { ChatView } from './components/ChatView';
 import { Sidebar, type ThemeMode } from './components/Sidebar';
 import { sysTab, Workspace } from './components/Workspace';
@@ -495,6 +495,22 @@ function Workbench({ dark, themeMode, onThemeMode }: { dark: boolean; themeMode:
   const activeMeta = conversations.find((c) => c.id === activeId);
   const title = activeId ? activeMeta?.title || '对话' : '新对话';
   const appName = config?.app.name || 'Baton';
+
+  // 工作台视线（ADR-0015）：把“用户在看什么”报给 Agent 服务——工作区是否展开、停在哪个页签、打开的是哪个结果 / 视图。
+  // 模型据此理解“这个结果”“这张图”，也知道系统页面此刻用户看不看得到。变化时发（合并 150ms），连上后发一次。
+  const sight: WorkbenchSight = {
+    workspace_open: wsOpen,
+    tab: wsTab,
+    conversation_id: activeId,
+    result_id: selected?.resultId ?? results[results.length - 1]?.resultId ?? null, // 没选过时结果页签显示的是最新的一个
+    view_id: (composed.find((v) => v.viewId === selectedView) ?? composed[composed.length - 1])?.viewId ?? null,
+  };
+  const sightKey = JSON.stringify(sight);
+  useEffect(() => {
+    if (conn !== 'open') return;
+    const timer = window.setTimeout(() => socketRef.current?.send({ type: 'workbench_state', state: JSON.parse(sightKey) }), 150);
+    return () => window.clearTimeout(timer);
+  }, [sightKey, conn]);
 
   useEffect(() => {
     const waiting = conversations.filter((c) => c.pending_confirm).length;

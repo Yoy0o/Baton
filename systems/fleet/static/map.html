@@ -423,6 +423,17 @@ const mapApp = (() => {
       layers: mapApp.listLayers().map(l => l.name),
     }));
     mapApp.onViewChange(() => bridge.notifyViewChanged());
+
+    // 页面快照：Agent 按需调用 fleet__read_page，读左侧的图层、图例、选中列表和顶部的控件（SDK 从页面提炼，不是原始 DOM）。
+    // 地图本身画在 SVG 里，读不出业务含义——范围、选中、图层靠上面声明的界面状态。
+    bridge.enablePageSnapshot({
+      summary: () => {
+        const layers = mapApp.listLayers();
+        return `车队地图当前显示${document.getElementById('region').selectedOptions[0].text}区域，` +
+          (layers.length ? `叠加了 ${layers.length} 个临时图层（${layers.map(l => `${l.name} ${l.count} 个点`).join('、')}）` : '没有叠加临时图层') +
+          `，选中 ${mapApp.getSelection().length} 名司机`;
+      },
+    });
   }
 })();
 </script>

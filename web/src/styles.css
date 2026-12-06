@@ -1403,6 +1403,95 @@ pre {
   color: var(--bt-text-3);
 }
 
+/* Agent 看到的界面（ADR-0015） */
+
+.bt-sight {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 340px;
+  max-width: calc(100vw - 48px);
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.bt-sight section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bt-sight h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--bt-text-2);
+}
+
+.bt-sight h4 i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--c, var(--bt-text-4));
+}
+
+.bt-sight p {
+  margin: 0;
+}
+
+.bt-sight-page {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--bt-text-2);
+}
+
+.bt-sight code {
+  font-family: var(--bt-mono);
+  font-size: 11.5px;
+  color: var(--bt-text-3);
+}
+
+.bt-sight dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bt-bg-fill);
+}
+
+.bt-sight dl > div {
+  display: contents;
+}
+
+.bt-sight dt {
+  font-family: var(--bt-mono);
+  font-size: 11.5px;
+  color: var(--bt-text-3);
+}
+
+.bt-sight dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.bt-sight-error {
+  color: var(--bt-error);
+}
+
+.bt-sight-foot {
+  padding-top: 10px;
+  border-top: 1px solid var(--bt-border);
+}
+
 /* 结果 */
 
 .bt-results {

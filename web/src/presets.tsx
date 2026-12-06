@@ -4,6 +4,7 @@ import {
   CarOutlined,
   DashboardOutlined,
   EnvironmentOutlined,
+  EyeOutlined,
   NodeIndexOutlined,
   QuestionCircleOutlined,
   SwapOutlined,
@@ -34,6 +35,7 @@ const ICONS: Record<string, ReactNode> = {
   sync: <SyncOutlined />,
   dashboard: <DashboardOutlined />,
   'bar-chart': <BarChartOutlined />,
+  eye: <EyeOutlined />,
 };
 
 const HELP_PRESET: TaskPreset = {

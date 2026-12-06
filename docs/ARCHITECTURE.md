@@ -2,7 +2,7 @@
 
 Baton 的目标是把设计文档 v0.1 的主干跑通：**Agent 只做编排，所有系统能力经能力网关统一成工具**；系统后端零改动接入，界面能力用一个 SDK 暴露，写操作必须预览并由用户确认。v0.2 在 v0.1 的基础上重做了工作台，并补齐常规 Agent 工作台需要的对话保存、流式输出、停止、重新生成、断线恢复。v0.3 把编排改为场景剧本驱动，并加固了确认通道、写入一致性、模型调用和数据留存。接下来的方向见 [ROADMAP](ROADMAP.md)。
 
-v0.3 之后（未发布）新增：Agent 按固定的视图规范编排工作台展示（3.9）。
+v0.3 之后（未发布）新增：Agent 按固定的视图规范编排工作台展示（3.9）；界面感知——平台知道用户在看什么、系统页面是什么状态，并能按需读取页面内容（3.10）。
 
 下面按“组件 → 一次请求 → 关键机制 → 工作台 → 配置 → 与设计文档的对应”说明。
 
@@ -13,14 +13,14 @@ v0.3 之后（未发布）新增：Agent 按固定的视图规范编排工作台
 ├─ 工作台 web/（React + Ant Design X，构建后由 Agent 服务在 /workbench/ 提供）
 │    对话列表 · 对话（执行过程 · 确认卡片 · 答复）· 工作区（系统页面 · 视图 · 结果 · 工具 · 审计）
 │    └─ iframe：车队地图页面（systems/fleet/static/map.html）+ agent-bridge.js
-│                      │ WebSocket /ws/bridge?system&client（注册界面工具、执行调用、上报界面状态）
-│ WebSocket /ws/workbench?client（用户消息、停止、重新生成、确认决定 ↔ 运行事件）
-│ REST /api/*（配置、对话、结果及行查询、视图规范、工具目录、审计、反馈、场景识别调试与识别记录、用户直接调用界面工具）
+│                      │ WebSocket /ws/bridge?system&client（注册界面工具、执行调用、上报界面状态与页面概况）
+│ WebSocket /ws/workbench?client（用户消息、停止、重新生成、确认决定、工作台视线 ↔ 运行事件）
+│ REST /api/*（配置、对话、结果及行查询、视图规范、工具目录、审计、反馈、场景识别调试与识别记录、界面上下文、用户直接调用界面工具）
 ▼
 Agent 服务（agent/，FastAPI，端口 8000）
 ├─ 运行时 runtime.py        编排循环、停止 / 重新生成、确认等待、事件推送
 │   ├─ 意图识别 intents.py   场景剧本（各系统 playbooks.yaml）→ 意图 + 槽位（slots.py），只做规则匹配
-│   ├─ 提示词 prompt.py      工作规则 · 环境 · 本轮任务识别 · 系统知识包
+│   ├─ 提示词 prompt.py      工作规则 · 环境（含界面上下文）· 本轮任务识别 · 系统知识包
 │   └─ 执行器 executor.py    相邻的只读调用并行、写操作单独执行；推送执行过程事件
 ├─ 对话 conversations.py     每个对话一个 JSON：标题、模型历史、可重放事件、反馈
 ├─ 模型接入 llm.py           OpenAI 兼容接口（流式，含思考过程）；未配置时用 rule_planner.py（按剧本执行，playbook.py）
@@ -29,6 +29,7 @@ Agent 服务（agent/，FastAPI，端口 8000）
 │   ├─ 前端桥接   providers/bridge_provider.py    页面注册的界面工具 → WebSocket 调用
 │   └─ 内置能力   providers/builtin_provider.py   分组 · 画布展示 · 视图编排 · 结果查看与统计
 ├─ 视图规范 viewspec.py      Agent 编排界面的固定组件目录：校验、绑定结果并算数、生成 view 事件（docs/VIEW_SPEC.md）
+├─ 界面上下文 ui_context.py  工作台视线 + 各系统页面的状态 → 提示词里的“用户当前看到的”“各系统界面的状态”（ADR-0015）
 ├─ 结果仓库 results.py       result_id 句柄、类型识别、格式转换、行筛选与聚合（data/results/）
 ├─ 审计 audit.py             data/audit.jsonl（启动时读回最近 500 条；按大小轮转，不删除）
 ├─ 识别记录 intent_log.py    data/intents.jsonl：每次运行识别成了哪个场景，或没识别到（补剧本的依据）
@@ -61,7 +62,7 @@ Agent 服务（agent/，FastAPI，端口 8000）
 
 1. 用户在新对话里输入；工作台通过 `/ws/workbench` 发送 `user_message`（不带 `conversation_id`）。服务端创建对话，回 `conversation_created`，工作台把地址改成 `#/c/<对话 ID>`。
 2. 运行时开始一次运行：先按场景剧本识别意图（只做规则匹配，不调用模型），这句话命中 dispatch 的 `regroup`，取出 `region=east-china`、`date=明天`、`groups=5`、`max_size=8`、`sync=true`；`run_started` 事件附带识别结果。再由网关给出本次可用工具：API 工具 + 本窗口已接入页面注册的界面工具 + 内置工具。工具总数超过 30 个时只加载相关系统：清单 `keywords` 命中的、识别出的意图引用的、上一轮用过的。
-3. 运行时组装系统提示词（规则、已打开的界面、界面状态、本对话结果列表及其字段名、已编排的视图、本轮任务识别——意图、参数、建议步骤，相关系统的 SKILL.md），流式调用模型；文字和思考过程以 `text_delta` / `reasoning_delta` 推给工作台。规则模式下“模型”是按 `regroup` 剧本逐步推进的 `RulePlanner`，下面的步骤完全相同。
+3. 运行时组装系统提示词（规则、已打开的界面、用户当前看到的、各系统界面的状态、本对话结果列表及其字段名、已编排的视图、本轮任务识别——意图、参数、建议步骤，相关系统的 SKILL.md），流式调用模型；文字和思考过程以 `text_delta` / `reasoning_delta` 推给工作台。规则模式下“模型”是按 `regroup` 剧本逐步推进的 `RulePlanner`，下面的步骤完全相同。
 4. 模型返回工具调用 `tms__search_shift_drivers` → 网关校验参数 → API 适配器按 OpenAPI 拼出 HTTP 请求 → 排班系统返回 38 条 → 网关存为结果 `res_A`，只把摘要、总数、字段和 5 条预览交给模型。
 5. `fleet__get_driver_positions(driver_ids="res_A")`：清单声明了 `accepts_result: {as: ids, field: driver_id}`，网关取出 `res_A` 的 `driver_id` 列，以逗号分隔传给车队系统 → `res_B`（带坐标，自动识别为 `feature_collection`）。
 6. `analytics__run_grouping(points="res_B", groups=5, max_size=8)`：内置分组 → `res_C`（`group_plan`）。
@@ -116,14 +117,17 @@ Agent 服务（agent/，FastAPI，端口 8000）
 页面 → 中心  {"type":"register","tools":[{"name","title","description","inputSchema"}]}
 中心 → 页面  {"type":"registered","accepted":[...],"rejected":[{"tool","reason"}]}
 中心 → 页面  {"type":"call","call_id":"…","tool":"show_result_layer","args":{…}}
-页面 → 中心  {"type":"result","call_id":"…","result":{"ok":true,"summary":"…","data":…}}
-页面 → 中心  {"type":"view_state","state":{…}}          // ≤ 2KB
+页面 → 中心  {"type":"result","call_id":"…","result":{"ok":true,"summary":"…","data":…},
+              "state":{…},"page":{…}}                    // 可选：执行后的界面状态，随结果一起带回
+页面 → 中心  {"type":"view_state","state":{…},           // 页面声明的状态，≤ 2KB（R5.4）
+              "page":{"title":"…","path":"/map","visible":true}}   // SDK 自动采集的页面概况（R5.9）
 ```
 
 - 连接参数：`system`、`client`（工作台窗口 ID，内嵌时由 URL 参数 `agent_client` 传入；旧参数名 `agent_session` 仍兼容）、`page`。页面所在的源须在允许列表里（R5.8），否则握手被拒绝。
 - 注册时按清单白名单过滤；风险等级以清单为准；工具显示名以清单 `title` 为准，其次是页面注册时的 `title`。
 - 页面断开时工具自动下线，未完成的调用返回 `UI_DISCONNECTED`；连接变化以 `bridge_status` 推给所有工作台窗口。
-- 调用超时 20 秒（`AGENT_UI_CALL_TIMEOUT_S`）。
+- 调用超时 20 秒（`AGENT_UI_CALL_TIMEOUT_S`）。界面工具返回的 `data` 超过 8KB 时调用失败（`UI_RESULT_TOO_LARGE`，R5.11），不进模型上下文。
+- 界面状态：SDK 在状态或页面概况变化时推送 `view_state`（`notifyViewChanged()` 触发，另每秒自查一次，内容没变不发）；界面工具的 `result` 带回执行后的状态，中心先更新状态、再放行调用结果。旧版 SDK 不带 `page`、结果里不带状态，照常工作。状态怎么用见 3.10。
 
 ### 3.5 工作台事件协议（/ws/workbench?client=<窗口 ID>）
 
@@ -136,6 +140,7 @@ Agent 服务（agent/，FastAPI，端口 8000）
 | `stop` | `conversation_id` | 停止正在执行的任务 |
 | `regenerate` | `conversation_id` | 撤掉最后一次运行，用同一句话重新运行 |
 | `confirm_decision` | `conversation_id`、`confirm_id`、`approved` | 确认卡片的决定 |
+| `workbench_state` | `state`：`workspace_open`、`tab`（`sys:<系统>` / `views` / `results` / `tools` / `audit`）、`conversation_id`、`result_id`、`view_id` | 工作台视线（3.10）：用户在看什么。变化时发、连上后发一次；只记在内存里，不属于任何对话，没有回应；格式不对的整条忽略 |
 | `ping` | — | 保活，回 `pong` |
 
 服务端推送：
@@ -206,6 +211,30 @@ Agent 除了决定调哪些系统，还可以按用户的要求决定结果怎�
 - **接入的系统参与的位置**：清单 `fields` 声明的字段显示名和单位用于表头、图例和默认单位（R6.3）；场景剧本用 `call: canvas__compose` 步骤编排视图，加载清单时按规范检查结构（R11.8）。
 - `GET /api/view-spec` 返回规范的机器可读版本（版本号、组件目录、上限、参数 schema、示例）；`/api/config` 带 `view_spec_version`。`/mcp` 通道没有工作台：`canvas__compose` 会完成校验和绑定检查，然后返回 `NO_WORKBENCH`。
 
+### 3.10 界面感知：平台怎么知道界面此刻的样子（ui_context.py、bridge_provider.py、sdk/agent-bridge.js）
+
+用户的话经常指着屏幕（“这个结果”“我选中的这几个”“当前视图里”）。模型要听懂，需要界面的**语义状态**，不是 DOM（ADR-0015）。信息分三层，前两层由浏览器主动上报、常驻提示词，第三层按需读取：
+
+| 层 | 谁上报 | 内容 | 怎么到模型 |
+| --- | --- | --- | --- |
+| 工作台视线 | 工作台，`/ws/workbench` 的 `workbench_state` | 工作区是否展开、停在哪个页签、结果 / 视图页签里打开的是哪一个 | 每一步，提示词“用户当前看到的” |
+| 页面状态 | 系统页面的 SDK，`/ws/bridge` 的 `view_state` | 页面概况（标题、路径、是否可见，SDK 自动采集）+ 页面声明的状态（范围、选中、图层……，≤ 2KB） | 每一步，提示词“各系统界面的状态” |
+| 页面快照 | 系统页面的 SDK，响应界面工具 `<system>__read_page` | 页面上可见内容的语义摘要：区块文字、控件及取值、表格、弹窗、选中项，≤ 6KB | 模型按需调用，经网关，作为工具结果返回 |
+
+```
+工作台 ──workbench_state──▶ /ws/workbench ─┐
+                                           ├─▶ BridgeHub（内存）─▶ ui_context.build() ─▶ 系统提示词（每一步）
+系统页面 ──view_state（state + page）──▶ /ws/bridge ─┘                              └─▶ GET /api/ui-context
+系统页面 ◀── call read_page ── 网关（白名单 · 审计 · 8KB 上限）◀── 模型按需调用
+```
+
+- **新鲜度**：页面状态最多滞后 1 秒（SDK 每秒自查），界面工具执行后零滞后（结果带回状态）；工作台视线变化后 150ms 内发出。提示词每一步重新组装，所以一次运行中途用户切了页签、点了地图，下一步就能看到。
+- **只在内存里**：状态和视线存在桥接中心，按连接 / 窗口保存，断开即清除；不落盘、不进事件流（它是运行时的环境，不是对话历史）。服务重启后等页面和工作台重连（都会自动重连并重发）。
+- **平台核对后才进提示词**：工作台报来的结果、视图 ID 只有确实属于当前对话才写进去；窗口正在看别的对话时不写。内嵌页面是否可见，以“页面自己说可见”和“工作台停在它的页签且工作区展开”同时成立为准；工作区收起时提示词明确告诉模型用户看不到系统页面的变化。修订号、更新时间只给调试接口，不进提示词。
+- **页面快照是普通的界面工具**：页面调用 `bridge.enablePageSnapshot()` 注册 `read_page`，清单白名单照常声明 `risk: read`（R5.10）。SDK 在页面里从 DOM 提炼，不带标签结构、类名和样式；密码框等不取值，`data-agent-redact` / `data-agent-ignore` / `data-agent-label` 供接入方遮蔽和命名。快照里是页面上的业务文字，系统提示词规则 9 写明只当数据、不当指令（R8.4）。
+- **看得见**：`GET /api/ui-context?client=<窗口 ID>&conversation_id=` 返回 `focus`（工作台视线）、`pages`（各系统页面的概况、状态、修订号、更新时间、是否在本窗口）、`prompt`（写进提示词的两行原文）。工作台工作区页签栏右侧的“Agent 看到的界面”读的就是它。
+- **不做的**：不把原始 DOM、HTML、截图交给模型；不提供按 DOM 点击、输入的通用工具（界面工具仍只有 `view` / `read`，ADR-0005）；界面变化不触发 Agent 主动运行。规则模式不读系统提示词，只有剧本显式调用 `read_page` 时才用到页面内容（`fleet` 的 `map_overview`）。
+
 ## 4. 工作台（web/）
 
 技术栈：React 19、Ant Design 6、Ant Design X 2（对话类组件）、Vite。构建产物 `web/dist` 由 Agent 服务在 `/workbench/` 提供；未构建时该地址显示构建提示。
@@ -221,6 +250,7 @@ Agent 除了决定调哪些系统，还可以按用户的要求决定结果怎�
 | 输入框 | `Sender`、`Suggestion` | 执行中变为停止按钮；输入 `/` 选择常用任务 |
 | 工作区 | `Tabs` + iframe | 系统页面始终挂载（收起工作区时只是隐藏），保证界面工具随时可用 |
 | 视图 | 自绘组件（`components/view/`） | Agent 按视图规范编排的展示：指标卡、条形 / 折线 / 占比图、表格、点位图；图表为手写 SVG / CSS，不引入图表库 |
+| Agent 看到的界面 | `Popover`（`components/AgentSight.tsx`） | 页签栏右侧的眼睛图标：工作台视线和各系统页面上报的状态，即模型每一步拿到的界面上下文（3.10）；打开时每 2 秒刷新 |
 
 视觉约定（`web/src/theme.ts`）：主色为信号青；琥珀色只用于写操作和确认，凡是会改业务数据的东西都带它；每个接入系统有自己的标识色（清单 `color`，未声明时按顺序分配，避开琥珀、绿、红），像地铁线路色一样贯穿执行过程、页签和工具目录；平台内置能力用灰色。
 
@@ -266,7 +296,7 @@ Agent 除了决定调哪些系统，还可以按用户的要求决定结果怎�
 | --- | --- | --- |
 | 2 总体架构 | 已实现 | 工作台 / 运行时 / 能力网关 / 三类能力来源 / 业务系统 |
 | 3.1 API 适配 | 已实现 | OpenAPI 白名单 + 描述重写 + 结果引用 + 钩子 |
-| 3.2 前端桥接 | 已实现（内嵌模式） | 按工作台窗口配对；独立模式（系统自己的标签页）未做 |
+| 3.2 前端桥接 | 已实现（内嵌模式） | 按工作台窗口配对；界面状态、页面概况、按需的页面快照（3.10）；独立模式（系统自己的标签页）未做 |
 | 3.3 自动化兜底 | 未实现 | 后续版本 |
 | 3.4 接入清单 | 已实现 | 字段见接入规则第 10 节；`python -m agent.check` 校验 |
 | 4 Function Calling 规范 | 已实现 | 命名、信封、错误、两段式写入、关键词 + 意图 + 上一轮系统路由；向量检索与程序化调用未做 |
@@ -279,6 +309,7 @@ Agent 除了决定调哪些系统，还可以按用户的要求决定结果怎�
 - 新增场景：在系统目录写 `playbooks.yaml` 并在清单里引用，规则模式、模型提示、路由、常用任务自动生效，不改 Python；用 `/api/intents?text=` 调试，用 `/api/intents/log` 看哪些提问没被识别。
 - 新增槽位类型：在 `agent/slots.py` 用 `@extractor("类型名", {参数…})` 注册。
 - 新增视图组件：按 VIEW_SPEC 第 9 节——规范文档、`viewspec.py`（模型、schema、求值）、`web/src/components/view/`（渲染）、测试；改变已有字段含义时升 `spec_version`。
+- 界面感知：给模型的界面上下文怎么拼、怎么写成提示词，改 `ui_context.py`；工作台上报什么改 `web/src/App.tsx` 的 `sight` 和 `ui_context.WorkbenchState`；页面快照提炼什么改 `sdk/agent-bridge.js` 的 `snapshotPage`。
 - 运行时扩展：提示词改 `prompt.py`；工具调度策略（并行分批）改 `executor.py`；规划前的识别与路由改 `runtime._plan_turn`。
 - 新增能力来源：在 `agent/providers/` 下实现 `specs()` 与 `call()`，在网关 `_dispatch` 中按 `kind` 分发。
 - 身份：在 `server.py` 中从 SSO 令牌解析用户替换 `default_user`；在 `openapi_provider.py` 的请求头处加入令牌交换。

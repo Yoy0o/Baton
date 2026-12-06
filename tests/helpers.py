@@ -24,6 +24,7 @@ class FakePage:
         "clear_result_layers": {"type": "object", "properties": {}},
         "focus_driver": {"type": "object", "properties": {"driver_id": {"type": "string"}}, "required": ["driver_id"]},
         "play_track": {"type": "object", "properties": {"driver_id": {"type": "string"}, "date": {"type": "string"}}, "required": ["driver_id", "date"]},
+        "read_page": {"type": "object", "properties": {"section": {"type": "string"}}},
     }
 
     def __init__(self, platform: Platform, client_id: str = CLIENT):

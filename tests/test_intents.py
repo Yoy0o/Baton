@@ -70,6 +70,8 @@ def test_slot_extractors(spec, text, expected):
         ("生成过去 48 小时停留超过 3 小时的挂车看板", "stops_board", {"lookback_h": 48, "min_duration_min": 180}),
         ("回放司机 D0012 今天的轨迹", "track", {"driver": "D0012", "date": "2026-11-03"}),
         ("在地图上定位 D0012", "locate", {"driver": "D0012"}),
+        ("车队地图上现在显示了什么", "map_overview", {}),
+        ("地图页面上我选中了哪些司机", "map_overview", {}),
     ],
 )
 def test_classify_sample_prompts(library, text, intent, slots):
@@ -109,7 +111,7 @@ def test_help_and_presets(library):
     assert "规则模式" in help_text and "回放司机 D0012 今天的轨迹" in help_text
     presets = library.presets()
     # 只列可单独发起的场景（微调、同步依赖已有方案），按清单加载顺序
-    assert [p["id"] for p in presets] == ["regroup", "stops", "stops_board", "track", "locate"]
+    assert [p["id"] for p in presets] == ["regroup", "stops", "stops_board", "track", "locate", "map_overview"]
     assert presets[0]["systems"][0] == "tms" and "dispatch" in presets[0]["systems"]
 
 
