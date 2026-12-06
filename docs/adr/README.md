@@ -39,3 +39,4 @@
 | [0012](0012-browser-origin-check.md) | WebSocket 握手和会改状态的 HTTP 请求校验浏览器来源 | 已采纳 | AGENTS 约束 2 |
 | [0013](0013-preview-version-check.md) | 提交时带回预览的数据版本，系统发现已变化就拒绝 | 已采纳 | AGENTS 约束 2 |
 | [0014](0014-agent-composed-views.md) | Agent 按固定的视图规范编排工作台展示：声明式组件目录 + 结果引用 | 提议 | AGENTS 约束 8（新增），不放宽约束 1–3、6 |
+| [0015](0015-ui-awareness.md) | 界面感知分三层：工作台视线、页面状态推送、按需的页面快照；不把原始 DOM 交给模型 | 提议 | AGENTS 约束 9（新增），不放宽约束 1、2、4 |
