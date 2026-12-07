@@ -1,4 +1,5 @@
-"""界面感知（ADR-0015）：页面状态与页面概况的上报、工作台视线、界面上下文进提示词、界面工具返回数据的上限、读取页面内容的场景。"""
+"""界面感知（ADR-0015）：页面状态与页面概况的上报、工作台视线、界面上下文进提示词、界面工具返回数据的上限、读取页面内容的场景；
+受控的页面操作（ADR-0016）：可操作控件的上报、进提示词的条件、规则模式经 operate_page 在页面上搜索。"""
 from __future__ import annotations
 
 import asyncio
@@ -7,12 +8,14 @@ import threading
 from fastapi.testclient import TestClient
 
 from agent import ui_context
+from agent.gateway import CallContext
 from agent.providers.bridge_provider import UI_DATA_LIMIT
 from agent.server import Platform, create_app
 
 from helpers import CLIENT, Driver, FakePage, final_text, tools_called
 
 TOOL = {"name": "show_result_layer", "description": "叠加结果图层", "inputSchema": {"type": "object", "properties": {}}}
+OPERATE = {"name": "operate_page", "description": "操作页面上标注过的控件", "inputSchema": {"type": "object", "properties": {}}}
 READ = {"name": "read_page", "description": "读取页面此刻显示的内容", "inputSchema": {"type": "object", "properties": {}}}
 
 
@@ -229,5 +232,59 @@ def test_rule_mode_reads_the_page(settings, transport):
         assert [t for t, _ in page.calls] == ["read_page"] and final_text(events) == "界面已执行 read_page。"
         started = next(e for e in events if e["type"] == "tool_call_started")
         assert started["kind"] == "ui" and started["risk"] == "read"
+
+    asyncio.run(body())
+
+
+def test_operable_controls_reach_the_prompt_only_with_operate_page(settings, transport):
+    """可操作控件随页面概况上报（R5.12）：只留名字和类型；页面没有注册 operate_page 时不写进提示词。"""
+    controls = [
+        {"name": "搜索司机", "kind": "input", "selector": "#q", "value": "不该出现"},
+        {"name": " 查询 ", "kind": "button"},
+        {"name": "上传", "kind": "file"},  # 不认识的类型
+        {"name": "", "kind": "button"},
+        "不是对象",
+        *({"name": f"控件{i}", "kind": "button"} for i in range(30)),
+    ]
+    with _client(settings, transport) as c:
+        with c.websocket_connect(f"/ws/bridge?system=fleet&client={CLIENT}&page=/map") as page:
+            _register(page, TOOL)
+            page.send_json({"type": "view_state", "state": {}, "page": {"title": "地图", "path": "/map", "visible": True, "controls": controls}})
+            _sync(page)
+            got = _ctx(c)
+            kept = got["pages"]["fleet"]["page"]["controls"]
+            assert kept[:2] == [{"name": "搜索司机", "kind": "input"}, {"name": "查询", "kind": "button"}]
+            assert len(kept) == 20 and all(set(x) == {"name", "kind"} for x in kept)
+            assert "operable" not in got["prompt"]["pages"]  # 没有 operate_page：列出来模型也用不了
+
+            _register(page, TOOL, OPERATE)
+            prompt = _ctx(c)["prompt"]["pages"]
+            assert '"operable": ["搜索司机（input）", "查询（button）"' in prompt and "不该出现" not in prompt and "#q" not in prompt
+
+
+def test_rule_mode_searches_on_the_page(settings, transport):
+    """规则模式的“地图搜索司机”场景：经网关调用 operate_page，步骤里只有控件名、动作和值。"""
+
+    async def body():
+        p = Platform(settings, transport)
+        d = Driver(p)
+        events = await d.say("在车队地图上搜索姓王的司机")
+        assert tools_called(events) == [] and "车队地图未打开" in final_text(events)
+
+        page = FakePage(p)
+        events = await d.say("在车队地图上搜索姓王的司机")
+        assert events[0]["intent"]["id"] == "map_search" and tools_called(events) == ["fleet__operate_page"]
+        assert page.calls == [("operate_page", {"steps": [
+            {"control": "搜索司机", "action": "fill", "value": "王"},
+            {"control": "查询", "action": "click"},
+        ]})]
+        started = next(e for e in events if e["type"] == "tool_call_started")
+        assert started["kind"] == "ui" and started["risk"] == "view"  # 页面操作只改界面，没有确认卡片
+        assert not any(e["type"] == "confirm_request" for e in events)
+
+        # 网关按页面注册的 schema 校验：不认识的动作到不了页面
+        ctx = CallContext(session_id=d.conv.id, client_id=CLIENT, user="local")
+        bad = await p.gateway.call(ctx, "fleet__operate_page", {"steps": [{"control": "查询", "action": "eval", "value": "alert(1)"}]})
+        assert bad["ok"] is False and len(page.calls) == 1
 
     asyncio.run(body())

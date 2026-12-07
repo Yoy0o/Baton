@@ -82,6 +82,16 @@ export function AgentSight() {
                 ) : (
                   <p className="bt-panel-note">这个页面没有声明界面状态</p>
                 )}
+                {p.page.controls?.length && p.tools.includes('operate_page') ? (
+                  <p className="bt-sight-controls">
+                    <span>Agent 可以操作的控件</span>
+                    {p.page.controls.map((c) => (
+                      <span key={c.name} className="bt-tool-tag" title={c.kind}>
+                        {c.name}
+                      </span>
+                    ))}
+                  </p>
+                ) : null}
                 <p className="bt-panel-note">
                   {p.rev ? `已更新 ${p.rev} 次，最近一次在${ago(p.updated_at)}` : '页面还没有上报状态'}
                   {p.in_window ? '' : ' · 这个页面不在本窗口里'}
@@ -91,7 +101,7 @@ export function AgentSight() {
           })}
           {pages.length === 0 && <p className="bt-panel-note">没有已接入的系统页面。</p>}
           <p className="bt-panel-note bt-sight-foot">
-            以上内容每一步都会交给模型。页面上的其他内容，只有 Agent 调用该系统的“读取页面内容”时才会被读取。
+            以上内容每一步都会交给模型。页面上的其他内容，只有 Agent 调用该系统的“读取页面内容”时才会被读取；Agent 只能操作上面列出的控件，页面上别的按钮和输入框它动不了。
           </p>
         </>
       )}

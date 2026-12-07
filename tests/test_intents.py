@@ -72,6 +72,9 @@ def test_slot_extractors(spec, text, expected):
         ("在地图上定位 D0012", "locate", {"driver": "D0012"}),
         ("车队地图上现在显示了什么", "map_overview", {}),
         ("地图页面上我选中了哪些司机", "map_overview", {}),
+        ("在车队地图上搜索姓王的司机", "map_search", {"keyword": "王"}),
+        ("地图上搜索张伟", "map_search", {"keyword": "张伟"}),
+        ("在地图页面搜索司机 D0012，看看在不在", "map_search", {"keyword": "D0012"}),
     ],
 )
 def test_classify_sample_prompts(library, text, intent, slots):
@@ -111,7 +114,7 @@ def test_help_and_presets(library):
     assert "规则模式" in help_text and "回放司机 D0012 今天的轨迹" in help_text
     presets = library.presets()
     # 只列可单独发起的场景（微调、同步依赖已有方案），按清单加载顺序
-    assert [p["id"] for p in presets] == ["regroup", "stops", "stops_board", "track", "locate", "map_overview"]
+    assert [p["id"] for p in presets] == ["regroup", "stops", "stops_board", "track", "locate", "map_overview", "map_search"]
     assert presets[0]["systems"][0] == "tms" and "dispatch" in presets[0]["systems"]
 
 

@@ -7,6 +7,7 @@ import {
   EyeOutlined,
   NodeIndexOutlined,
   QuestionCircleOutlined,
+  SearchOutlined,
   SwapOutlined,
   SyncOutlined,
   TeamOutlined,
@@ -36,6 +37,7 @@ const ICONS: Record<string, ReactNode> = {
   dashboard: <DashboardOutlined />,
   'bar-chart': <BarChartOutlined />,
   eye: <EyeOutlined />,
+  search: <SearchOutlined />,
 };
 
 const HELP_PRESET: TaskPreset = {

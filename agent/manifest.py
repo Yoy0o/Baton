@@ -222,6 +222,9 @@ class Manifest(_Strict):
             problems.append("auth.mode=static_bearer 时须指定 token_env（R8.1）")
         if self.ui_bridge.enabled and not self.ui_bridge.tools:
             problems.append("ui_bridge.enabled=true 时须在 ui_bridge.tools 中声明界面工具白名单（R5.2）")
+        if any(t.tool == "operate_page" and t.risk != "view" for t in self.ui_bridge.tools):
+            # read 工具会被并行调度；操作控件会改变界面，必须按 view 串行执行
+            problems.append("operate_page 是 SDK 的页面操作工具，会改变界面，risk 必须是 view（R5.12）")
         if problems:
             raise ValueError("；".join(problems))
         return self

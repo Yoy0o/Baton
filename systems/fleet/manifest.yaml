@@ -52,6 +52,7 @@ ui_bridge:
     - {tool: focus_driver, risk: view, title: 定位司机}
     - {tool: play_track, risk: view, title: 轨迹回放}
     - {tool: read_page, risk: read, title: 读取页面内容}   # SDK 的页面快照（R5.10）：页面里还要调用 enablePageSnapshot()
+    - {tool: operate_page, risk: view, title: 操作页面控件}   # SDK 的页面操作（R5.12）：页面里还要调用 enablePageActions()，只能操作它列出的控件
 
 fields:                            # 字段显示名（R6.3）：工作台的表头、图例用它代替字段名
   driver_id: 司机 ID

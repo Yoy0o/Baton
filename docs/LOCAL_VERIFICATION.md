@@ -23,7 +23,7 @@ pip install -r requirements.txt -r requirements-dev.txt
 不占端口、不需要启动任何服务。
 
 ```bash
-python -m pytest -q      # 应为 159 passed
+python -m pytest -q      # 应为 165 passed
 ruff check .             # 应为 All checks passed!
 ```
 
@@ -47,7 +47,7 @@ python run.py            # 启动三个模拟系统和 Agent 服务；Ctrl+C 退
 curl -s localhost:8000/api/config | python -c "import sys,json; c=json.load(sys.stdin); print(c['version'], c['mode'], c['view_spec_version'], c['load_errors'])"
 # → 0.3.0 rule 1 {}
 
-# 2.2 接入清单：3 个系统，0 个错误，0 个提醒；列出 8 个场景
+# 2.2 接入清单：3 个系统，0 个错误，0 个提醒；列出 9 个场景
 python -m agent.check
 
 # 2.3 视图规范的机器可读版本
@@ -152,6 +152,19 @@ curl -s -X POST localhost:8103/api/_reset
 
    不带 `client` 或给一个不存在的窗口 ID 时，`focus` 为 `null`，`prompt.focus` 是“未知（工作台没有上报，…）”。
 
+6. 页面操作（接入规则 R5.12）。眼睛图标的浮层里，车队地图一节有“Agent 可以操作的控件”：区域、搜索司机、查询、当前区域全图。发送：
+
+   > 在车队地图上搜索姓王的司机
+
+   回复顶部“识别为：地图搜索司机”；执行过程 1 步（车队追踪地图台 · 操作页面控件，只改界面，没有确认卡片）；地图顶部的搜索框里出现“王”，2 名司机被橙色圆圈标出；答复 `已在车队地图（华东）搜索“王”，匹配 2 名司机：D0004 王华、D0022 王军。`。展开这一步：参数是 `steps`（控件名、动作、值），预览数据里有每一步做了什么和操作之后的页面内容。
+7. 操作范围核对。地图右上角的“放大”按钮没有标注，Agent 操作不了：
+
+   ```bash
+   curl -s -X POST localhost:8000/api/ui-actions -H 'content-type: application/json' \
+     -d '{"client_id":"wb_xxxxxxxxxx","tool":"fleet__operate_page","args":{"steps":[{"control":"放大","action":"click"}]}}'
+   # → ok:false，error_code CONTROL_NOT_FOUND，fix_hint 列出可操作的 4 个控件；把 control 换成 "#zoomIn" 结果相同（名字不会被当作选择器）
+   ```
+
 模型模式下另外可以试指代（见第 4 节）：在地图上选中几名司机后说“给我选中的这几个司机排一下明天早班”，模型应直接使用状态里的 `selected_driver_ids`，不反问是谁。
 
 ### 3.4 界面在不同条件下
@@ -164,10 +177,10 @@ curl -s -X POST localhost:8103/api/_reset
 
 规则模式只认识剧本里声明的说法。要验证“Agent 按任意要求自己编排”，需要接一个支持 function calling 的 OpenAI 兼容模型：复制 `.env.example` 为 `.env`，填 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY`，重启 `python run.py`。`/api/config` 的 `mode` 应变为 `llm`。
 
-先跑对照评测（确认卡片默认自动取消，不改业务系统；6 个场景，其中 3 个需要系统页面不评测；2026-11-30 时 5 个场景约 3–4 分钟、12 万–14 万 tokens）：
+先跑对照评测（确认卡片默认自动取消，不改业务系统；7 个场景，其中 4 个需要系统页面不评测；2026-11-30 时 5 个场景约 3–4 分钟、12 万–14 万 tokens）：
 
 ```bash
-python -m agent.evaluate     # stops_board 应通过；track、locate、map_overview 需要系统页面，标为未评测
+python -m agent.evaluate     # stops_board 应通过；track、locate、map_overview、map_search 需要系统页面，标为未评测
 ```
 
 真实模型下单次结果会波动，退出码多半是 1，要看每个场景“不通过”的原因。2026-11-30 用 `deepseek-flash` 跑了 3 次，分别是 2/3、1/3、2/3：

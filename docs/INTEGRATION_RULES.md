@@ -1,6 +1,6 @@
 # 系统接入规则 v1
 
-适用版本：Baton v0.3（v0.1 时名为 Agent Hub，规则本身未变；v0.2 补充了 R5.5–R5.7 和清单的 `color`、界面工具 `title` 两个可选字段；v0.3 新增第 11 节场景剧本与清单的 `playbooks` 字段、R3.7 预览版本校验、R5.8 桥接来源校验；v0.3 之后（未发布）新增 R6.3 字段显示名与清单的 `fields` 字段、R4.4 结果可被编排进视图、R11.8 剧本编排视图，以及界面感知的 R5.9 页面概况、R5.10 页面快照、R5.11 界面工具返回数据的上限，R5.4 补充了状态的推送时机）。规则编号（R1.1 等）与代码中的校验提示一一对应；标注 **[校验]** 的规则由 `agent/manifest.py`、网关或 `python -m agent.check` 自动检查，违反时拒绝加载或拒绝注册。
+适用版本：Baton v0.3（v0.1 时名为 Agent Hub，规则本身未变；v0.2 补充了 R5.5–R5.7 和清单的 `color`、界面工具 `title` 两个可选字段；v0.3 新增第 11 节场景剧本与清单的 `playbooks` 字段、R3.7 预览版本校验、R5.8 桥接来源校验；v0.3 之后（未发布）新增 R6.3 字段显示名与清单的 `fields` 字段、R4.4 结果可被编排进视图、R11.8 剧本编排视图，以及界面感知的 R5.9 页面概况、R5.10 页面快照、R5.11 界面工具返回数据的上限、R5.12 受控的页面操作，R5.4 补充了状态的推送时机）。规则编号（R1.1 等）与代码中的校验提示一一对应；标注 **[校验]** 的规则由 `agent/manifest.py`、网关或 `python -m agent.check` 自动检查，违反时拒绝加载或拒绝注册。
 
 一句话：**一个系统 = 一份接入清单（manifest.yaml）+ 可选的知识包（SKILL.md）+ 可选的格式钩子（adapter_hooks.py）+ 可选的场景剧本（playbooks.yaml）**。系统后端不改代码；需要界面能力时，前端加一个 SDK 和几个处理函数。
 
@@ -71,14 +71,24 @@
 - **R5.6** Agent 优先操作发起对话的那个工作台窗口里内嵌的页面；没有时使用同一用户最近打开的页面。页面关闭或断开时，对应界面工具从可用列表中消失。
 - **R5.7** 界面工具可能在页面不可见时被调用：工作台收起工作区、或停留在别的页签时，内嵌页面仍在运行但尺寸为 0。依赖尺寸的操作（缩放到范围、测量、截图）要等页面可见后再执行，例如记下待执行的缩放，在 `resize` 时补做（参考 `map.html` 中的 `fitBounds`）。工具本身照常返回成功。
 - **R5.8 [校验]** 桥接连接校验浏览器来源：页面所在的源（协议 + 主机 + 端口）必须是该系统清单 `base_url` 或 `ui_bridge.embed_url` 的源，或由平台管理员加入 `AGENT_ALLOWED_ORIGINS`；否则握手被拒绝（403），Agent 服务日志里有来源和修正办法。本机地址的 `localhost` 与 `127.0.0.1` 视为同一个。
-- **R5.9** 页面概况由 SDK 自动上报，不需要写代码：标题（`document.title`，前 80 字）、路径（`location.pathname` 加路由片段，不含查询串，前 200 字）、是否可见（页面在不在用户眼前）。单页应用切换路由、页面被收起或切走时自动更新。它和 R5.4 的状态一起进入模型上下文，所以标题和路径要对人有意义（“订单详情”，而不是每个页面都叫系统名）。内嵌页面是否可见，平台以页面上报和工作台停在哪个页签同时成立为准。
+- **R5.9** 页面概况由 SDK 自动上报，不需要写代码：标题（`document.title`，前 80 字）、路径（`location.pathname` 加路由片段，不含查询串，前 200 字）、是否可见（页面在不在用户眼前）。单页应用切换路由、页面被收起或切走时自动更新。开启了页面操作（R5.12）时，还带上可操作控件的名字和类型（最多 20 个）。它和 R5.4 的状态一起进入模型上下文，所以标题和路径要对人有意义（“订单详情”，而不是每个页面都叫系统名）。内嵌页面是否可见，平台以页面上报和工作台停在哪个页签同时成立为准。
 - **R5.10 [校验]** 可选的页面快照，让 Agent 按需读取页面内容：页面调用 `bridge.enablePageSnapshot()`，并在清单 `ui_bridge.tools` 声明 `{tool: read_page, risk: read}`——两处都做才生效（R5.2）。模型在界面状态不够用时调用 `<system>__read_page`，SDK 把页面上**可见**的内容提炼成摘要返回：按标题划分的区块文字、表单控件（标签、取值、选项）、表格（表头、前几行、总行数）、弹窗与提示、选中项；不含标签结构、类名、样式和脚本。上限 6KB，超出时逐级裁剪并标 `truncated`，模型可以用参数 `section` 只读某个区块、用 `max_rows` 调整表格行数。
   - 默认不取值：密码框、隐藏域、文件框、自动填充类型为卡号 / 验证码 / 密码的输入框。
   - 接入方用三个属性调整：`data-agent-redact`（该元素及其内部的取值和文字写成“〈已隐藏〉”）、`data-agent-ignore`（整个子树跳过）、`data-agent-label`（给区块或控件起名）。页面上有不该给模型看的业务数据时，先遮蔽再开启，或者不开启。
   - 快照的质量取决于页面的语义化程度（标题、`<label>`、`<table>`、ARIA 属性）。画在 canvas / SVG 里的内容读不出来（只留下 `aria-label` 给的名字），这类信息放进 R5.4 的状态，或单独注册一个 `read` 工具。
   - `enablePageSnapshot({ summary: (snapshot) => '一句话', root: '#app' })`：`summary` 是给人和模型看的一句话（显示在执行过程里，规则模式的答复也用它），`root` 限定只读页面的某一部分。参考：`systems/fleet/static/map.html` 末尾。
-  - Agent 不会、也不能按页面结构点击或填表：操作界面只能调用页面注册的 `view` / `read` 工具（R5.2）。
+  - 快照只读不写。要让 Agent 操作页面上的控件，见 R5.12；没有按 R5.12 标注的元素，Agent 操作不了。
 - **R5.11 [校验]** 界面工具返回的 `data` 不超过 8KB，超出时调用失败（`UI_RESULT_TOO_LARGE`），数据不进模型上下文。界面工具用来操作和读取界面，不是取数通道：成批的数据走 API 工具，由结果仓库以 `result_id` 传递（第 4 节）。
+- **R5.12 [校验]** 可选的页面操作，让 Agent 操作页面上**你标注过的**控件（在搜索框里输入并查询、切换筛选、翻页、切页签），不用为每个控件写一个工具：页面调用 `bridge.enablePageActions()`，并在清单 `ui_bridge.tools` 声明 `{tool: operate_page, risk: view}`（`risk` 必须是 `view`，清单加载时校验）。
+  - **先选对做法**：操作有业务含义、带校验或多步联动 → 用 `registerTool` 注册语义工具（R5.1）；只改变展示的控件 → 本条；会新增、修改、删除业务数据 → 只走 API 的预览 / 提交（第 3 节），不经界面。
+  - **标注**：在元素上写 `data-agent-action="控件名"`（值留空时取控件的标签文字）；不方便改模板时用 `enablePageActions({ controls: [{ name: '搜索司机', selector: '#driverSearch' }] })`，选择器必须只命中一个元素。标注可以打在控件上，也可以打在只包着一个输入控件的外壳上。控件名在页面内要唯一（表格每行的按钮带上行标识，如“查看 D0012”）；重名的控件不上报、也操作不了。
+  - **只标注不写业务数据的控件**：搜索、筛选、排序、翻页、页签、展开收起。保存、提交、删除、审批、发送这类按钮**不要标注**——界面工具没有确认通道（R5.2），标注了就等于给 Agent 一个不经确认的写入口。平台验证不了一个按钮点下去会不会写数据，这一条由接入方负责，接入评审时逐个核对。
+  - **Agent 填、人提交**：需要经界面录入、又没有预览 / 提交接口时，标注表单的输入项，不标注提交按钮。Agent 填好后请用户核对并自己点击提交。
+  - **动作**：`fill`（替换输入框内容，≤ 500 字）、`select`（原生下拉框，按选项文字或取值）、`check` / `uncheck`、`click`（按钮、页签、同源且在当前窗口打开的链接）、`press_enter`（单行输入框）。一次调用 1–8 步，某一步失败就停下并说明前面已执行的步骤。Agent 只写控件名，名字只在已标注的控件里精确查找，不会被当作选择器。
+  - **SDK 不操作**：没标注的元素；密码框、文件框、隐藏域；`data-agent-redact` / `data-agent-ignore` 范围内的；禁用、只读、不可见的；会以 POST 提交的原生表单的提交按钮和其中的回车（`FORM_SUBMIT_BLOCKED`，只是兜底，拦不住用脚本发请求的按钮）。
+  - **事件**：写值用浏览器原生方式并派发 `input`、`change`（冒泡），React / Vue 等的受控控件能收到；事件是非可信的（`isTrusted: false`），依赖可信事件的行为不会发生；不移动焦点。非原生的下拉、日期选择器、富文本等复合组件不支持，用语义工具，或把选项逐个标注成可点击的控件。
+  - **等结果**：操作后 SDK 等页面安静（DOM 250ms 不变，最长 4 秒）再把操作后的页面内容（同 R5.10 的提炼，≤ 4.5KB）随结果返回。查询是异步的页面，在加载中的区域上标 `aria-busy="true"`，或传 `busy: () => 是否还在加载`，SDK 会等它结束；否则 Agent 可能拿到“查询中”的页面，需要再读一次。
+  - `summary: (steps, snapshot) => '一句话'` 可以给出比“页面操作完成：…”更有用的结果描述（如“匹配 3 名司机”），规则模式的答复也用它。可操作控件的名字和类型随页面概况上报（R5.9），在工作台“Agent 看到的界面”里能看到。参考：`systems/fleet/static/map.html` 末尾。
 
 ## 6. 描述与知识包
 
@@ -107,7 +117,7 @@
 3. 需要接收上一步结果的参数，加 `params.<名>.accepts_result`；固定值参数用 `fixed` 隐藏。
 4. 有写操作：补齐预览 / 提交成对接口，预览工具加 `pairs_with`，提交接口支持 `Idempotency-Key`；预览返回 `etag`，提交校验 `If-Match`（R3.7）。
 5. 格式对不上：写 `adapter_hooks.py` 并在清单 `hooks` 中引用。
-6. 需要界面能力：页面引入 SDK，注册工具（参考 `systems/fleet/static/map.html` 末尾），清单 `ui_bridge` 中声明白名单和 `embed_url`，并放开 iframe 嵌入。用 `provideViewState` 声明界面状态（R5.4）；想让 Agent 能读页面上的内容，再开启页面快照（R5.10）。接入后在工作台点页签栏右侧的“Agent 看到的界面”，或 `GET /api/ui-context?client=<窗口 ID>`，核对上报的状态。
+6. 需要界面能力：页面引入 SDK，注册工具（参考 `systems/fleet/static/map.html` 末尾），清单 `ui_bridge` 中声明白名单和 `embed_url`，并放开 iframe 嵌入。用 `provideViewState` 声明界面状态（R5.4）；想让 Agent 能读页面上的内容，再开启页面快照（R5.10）；想让 Agent 操作搜索框、筛选条件这类控件，开启页面操作并逐个标注（R5.12）。接入后在工作台点页签栏右侧的“Agent 看到的界面”，或 `GET /api/ui-context?client=<窗口 ID>`，核对上报的状态。
 7. 写 `SKILL.md`；在清单 `fields` 里给会展示给用户的字段写上显示名（R6.3）。
 8. 可选：为常见任务写场景剧本 `playbooks.yaml`（第 11 节），清单里加 `playbooks: playbooks.yaml`；需要看板、图表时在剧本里用 `canvas__compose` 编排视图（R11.8）。上线后用 `GET /api/intents/log` 看没识别到的提问，据此补触发词。用 `GET /api/intents?text=<一句提问>` 检查能否识别、参数取得对不对。
 9. 启动系统后运行 `python -m agent.check systems/<system>/manifest.yaml -v`，应为 0 个错误；再在工作区“工具”页签确认工具和描述。
@@ -163,6 +173,7 @@ ui_bridge:
   tools:                            # R5.2 白名单 + 风险等级（view | read），title 为显示名（R5.1）
     - {tool: show_result_layer, risk: view, title: 叠加结果图层}
     - {tool: read_page, risk: read, title: 读取页面内容}   # 可选：页面快照（R5.10），页面里还要调用 enablePageSnapshot()
+    - {tool: operate_page, risk: view, title: 操作页面控件} # 可选：页面操作（R5.12），页面里还要调用 enablePageActions() 并标注控件；risk 必须是 view
 
 fields:                             # 可选：字段显示名（R6.3），只影响工作台展示
   driver_id: 司机 ID                 # 简写：字段名 → 显示名
@@ -213,7 +224,7 @@ version: 1
 intents:
   - id: regroup                       # R11.1
     title: 重组司机组
-    icon: team                        # 可选：常用任务图标（team / environment / node-index / car / swap / sync / dashboard / bar-chart / eye）
+    icon: team                        # 可选：常用任务图标（team / environment / node-index / car / swap / sync / dashboard / bar-chart / eye / search）
     description: 按当前位置把排班司机分组，确认后写回调度系统
     examples: [把华东区明天早班的司机分成 5 组，每组不超过 8 人，确认后同步到调度系统]
     priority: 90                      # 越大越优先

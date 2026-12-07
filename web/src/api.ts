@@ -59,7 +59,8 @@ export interface UiContext {
       /** 页面是否内嵌在本窗口；否则是同一用户在别处打开的页面 */
       in_window: boolean;
       visible: boolean | null;
-      page: { title?: string; path?: string; visible?: boolean };
+      /** controls：接入方允许 Agent 操作的控件（接入规则 R5.12），Agent 只能按名字操作它们 */
+      page: { title?: string; path?: string; visible?: boolean; controls?: { name: string; kind: string }[] };
       state: Row;
       rev: number;
       updated_at: number;

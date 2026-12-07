@@ -25,6 +25,15 @@ class FakePage:
         "focus_driver": {"type": "object", "properties": {"driver_id": {"type": "string"}}, "required": ["driver_id"]},
         "play_track": {"type": "object", "properties": {"driver_id": {"type": "string"}, "date": {"type": "string"}}, "required": ["driver_id", "date"]},
         "read_page": {"type": "object", "properties": {"section": {"type": "string"}}},
+        "operate_page": {
+            "type": "object",
+            "properties": {"steps": {"type": "array", "minItems": 1, "maxItems": 8, "items": {
+                "type": "object",
+                "properties": {"control": {"type": "string"}, "action": {"type": "string", "enum": ["fill", "select", "check", "uncheck", "click", "press_enter"]}, "value": {"type": "string"}},
+                "required": ["control", "action"],
+            }}},
+            "required": ["steps"],
+        },
     }
 
     def __init__(self, platform: Platform, client_id: str = CLIENT):

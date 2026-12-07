@@ -2,12 +2,12 @@
 
 来源有两个，都由浏览器主动上报、存在桥接中心的内存里：
 - 工作台视线：工作台经 /ws/workbench 的 workbench_state 上报——工作区是否展开、停在哪个页签、打开的是哪个结果 / 视图；
-- 页面状态：系统页面经 /ws/bridge 的 view_state 上报——SDK 自动采集的页面概况（标题、路径、是否可见）
-  加页面用 provideViewState 声明的状态（R5.4）。
+- 页面状态：系统页面经 /ws/bridge 的 view_state 上报——SDK 自动采集的页面概况（标题、路径、是否可见、
+  接入方允许 Agent 操作的控件）加页面用 provideViewState 声明的状态（R5.4）。
 
 这里把两者拼成一份，系统提示词（prompt.py）和调试接口（GET /api/ui-context）读的是同一份，
 所以工作台里“Agent 看到的界面”显示的就是模型拿到的内容。
-页面上更细的内容不在这里：模型按需调用界面工具 read_page 读取（R5.10），走网关。
+页面上更细的内容不在这里：模型按需调用界面工具 read_page 读取（R5.10）；操作控件用 operate_page（R5.12，ADR-0016），都走网关。
 """
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def describe_focus(focus: dict[str, Any] | None) -> str:
 
 
 def describe_pages(pages: dict[str, dict[str, Any]]) -> str:
-    """“各系统界面的状态”：只留模型用得上的——是否可见、页面概况、页面声明的状态；修订号和时间只给调试接口。"""
+    """“各系统界面的状态”：只留模型用得上的——是否可见、页面概况、可操作的控件、页面声明的状态；修订号和时间只给调试接口。"""
     brief: dict[str, dict[str, Any]] = {}
     for system, p in pages.items():
         item: dict[str, Any] = {}
@@ -123,6 +123,10 @@ def describe_pages(pages: dict[str, dict[str, Any]]) -> str:
         page = {k: v for k, v in (p.get("page") or {}).items() if k in ("title", "path") and v}
         if page:
             item["page"] = page
+        controls = (p.get("page") or {}).get("controls") or []
+        if controls and "operate_page" in (p.get("tools") or []):
+            # operate_page 只能操作这些控件（R5.12）；写成“名字（类型）”，模型照名字引用
+            item["operable"] = [f"{c['name']}（{c['kind']}）" for c in controls]
         item["state"] = p.get("state") or {}
         brief[system] = item
     return json.dumps(brief, ensure_ascii=False) if brief else "无"

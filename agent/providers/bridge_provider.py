@@ -2,7 +2,7 @@
 
 协议（JSON over WebSocket，/ws/bridge?system=&client=&page=）：
   页面 → 中心  {"type":"register","tools":[{name,title?,description,inputSchema}]}
-                {"type":"view_state","state":{...},"page":{title,path,visible}}
+                {"type":"view_state","state":{...},"page":{title,path,visible,controls?}}
                 {"type":"result","call_id":"...","result":{ok,summary,data?,error?},"state":{...},"page":{...}}
   中心 → 页面  {"type":"registered","accepted":[...],"rejected":[{tool,reason}]}
                 {"type":"call","call_id":"...","tool":"show_result_layer","args":{...}}
@@ -35,6 +35,8 @@ log = logging.getLogger("agent.bridge")
 VIEW_STATE_LIMIT = 2048  # 界面状态上限（R5.4）
 UI_DATA_LIMIT = 8192  # 界面工具返回的 data 上限（R5.11）：页面内容不能无限制地进模型上下文
 _PAGE_TEXT_LIMITS = {"title": 80, "path": 200}  # 页面概况里文字字段的长度上限（R5.9）
+PAGE_CONTROLS_LIMIT = 20  # 页面概况里最多记几个可操作控件（R5.12）
+_CONTROL_KINDS = {"input", "textarea", "select", "checkbox", "radio", "button", "link", "tab"}
 _DEFAULT_SCHEMA = {"type": "object", "properties": {}}
 
 
@@ -48,7 +50,7 @@ class BridgeConn:
     ws: Any
     tools: dict[str, dict[str, Any]] = field(default_factory=dict)
     view_state: dict[str, Any] = field(default_factory=dict)  # 页面用 provideViewState 声明的状态（R5.4）
-    page_info: dict[str, Any] = field(default_factory=dict)  # SDK 自动采集的页面概况：title / path / visible（R5.9）
+    page_info: dict[str, Any] = field(default_factory=dict)  # SDK 自动采集的页面概况：title / path / visible（R5.9）、controls（R5.12）
     state_rev: int = 0  # 状态变过几次；由中心计数，页面不提供
     state_at: float = 0.0  # 状态最近一次变化的时间
     connected_at: float = field(default_factory=time.time)
@@ -148,6 +150,13 @@ class BridgeHub:
                     page[key] = msg["page"][key][:limit]
             if isinstance(msg["page"].get("visible"), bool):
                 page["visible"] = msg["page"]["visible"]
+            if isinstance(msg["page"].get("controls"), list):
+                # 可操作控件（R5.12）：只留名字和类型，名字是页面上的文字，限长后当数据用
+                page["controls"] = [
+                    {"name": c["name"].strip()[:40], "kind": c["kind"]}
+                    for c in msg["page"]["controls"]
+                    if isinstance(c, dict) and isinstance(c.get("name"), str) and c["name"].strip() and c.get("kind") in _CONTROL_KINDS
+                ][:PAGE_CONTROLS_LIMIT]
             if page != conn.page_info:
                 conn.page_info, changed = page, True
         if changed:

@@ -1483,6 +1483,20 @@ pre {
   overflow-wrap: anywhere;
 }
 
+.bt-sight-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 6px;
+}
+
+.bt-sight-controls > span:first-child {
+  color: var(--bt-text-3, inherit);
+  font-size: 12px;
+  opacity: 0.75;
+}
+
 .bt-sight-error {
   color: var(--bt-error);
 }
