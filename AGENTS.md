@@ -114,6 +114,7 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 | 视图组件、数据绑定规则、渲染约定 | VIEW_SPEC |
 | 启动方式、验证清单、版本边界 | README；逐步的本地验证步骤和预期输出在 [docs/LOCAL_VERIFICATION.md](docs/LOCAL_VERIFICATION.md)，改了样例数据、剧本或测试数量时一并核对里面的数字 |
 | 后续方向、优先级、条目状态（开始做、做完、新发现的问题） | [docs/ROADMAP.md](docs/ROADMAP.md) |
+| 调研报告及其原始笔记（外部产品、协议、标准的对比；结论要落到 ROADMAP 或 ADR，报告本身只是依据） | `docs/research/YYYY-MM-DD-<主题>.md`，笔记放同名加 `-notes/` 的目录；每条事实标明是否读过原始页面 |
 | Agent 的工作约定本身 | 本文件 |
 
 规则：已发布版本的 CHANGELOG 条目和已采纳 ADR 的正文不改，只追加；开发日志只追加，发现写错在文末补“更正”。
