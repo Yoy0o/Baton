@@ -4,7 +4,7 @@
 
 ## 项目是什么
 
-Baton：通用 Agent 通过**能力网关**调度多个操作类 Web 系统。Agent 只做编排，所有系统能力统一成工具；后端零改动接入（OpenAPI + 接入清单），界面能力用桥接 SDK 暴露，写操作必须“预览 → 用户确认 → 提交”；结果怎么呈现也可以由 Agent 按固定的视图规范编排。当前版本 v0.3，单用户版。
+Baton：通用 Agent 通过**能力网关**调度多个操作类 Web 系统。Agent 只做编排，所有系统能力统一成工具；后端零改动接入（OpenAPI + 接入清单），界面能力用桥接 SDK 暴露，写操作必须“预览 → 用户确认 → 提交”；结果怎么呈现也可以由 Agent 按固定的视图规范编排；平台随时知道工作台和系统页面的展示情况并交给模型，Agent 可以操作页面上接入方标注过的控件。当前版本 v0.3，单用户版。
 
 ## 架构一图
 
@@ -18,6 +18,7 @@ agent/ Agent 服务 (FastAPI :8000)
    transcript.py 消息历史解析       gateway.py 目录·校验·风险·confirm_token·重复失败拦截·审计
    providers/ openapi（API）· bridge（界面）· builtin（分组/画布/视图编排/结果）   conversations.py 对话 JSON 与事件重放
    viewspec.py 视图规范：Agent 编排界面的固定组件目录（校验·绑定结果算数·view 事件）
+   ui_context.py 界面上下文：工作台视线 + 各系统页面状态 → 提示词里的“用户当前看到的”“各系统界面的状态”
    results.py 结果仓库(result_id)·行筛选与聚合   audit.py 审计   intent_log.py 识别记录   llm.py / rule_planner.py 模型 / 规则模式（只调剧本，不写场景）
    manifest.py 清单模型与规则校验   check.py 接入检查命令   analytics.py 带人数上限的空间分组
    evaluate.py 模型对照评测命令（规则模式的工具序列作参考）
@@ -54,6 +55,7 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 6. **事件即真相**（[ADR-0007](docs/adr/0007-event-sourced-workbench.md)）。工作台只有一套 reducer（`web/src/store.ts`），实时事件和历史重放共用；需要重放的事件带递增 `seq` 并落盘。新增事件类型时同时改 `runtime.py`/`conversations.py`、`store.ts`，并更新 ARCHITECTURE 3.5 的事件表。
 7. **协议字段同步**：改动 WS 消息、信封、清单字段、视图规范时，同步更新 `docs/` 对应章节；规则编号（接入规则 R1.1 等、视图规范 V1.1 等）与代码校验提示一一对应，别改号，新规则追加新编号。
 8. **Agent 编排的界面只能来自视图规范**（[ADR-0014](docs/adr/0014-agent-composed-views.md)，[VIEW_SPEC](docs/VIEW_SPEC.md)）。模型只输出声明（组件 + `result_id` + 字段名），经 `canvas__compose` 走网关；不要让模型输出的 HTML / CSS / 脚本进入工作台页面，不要在规范里开放样式、数据行或手写数值（数字一律由平台从结果算出，`results.py` 一份实现），视图里不放写业务系统的入口（追问按钮只是替用户发一句话）。`view` 事件长期保存：渲染器要一直兼容旧 `spec_version`。
+9. **界面感知只给语义状态，页面操作只限标注过的控件**（[ADR-0015](docs/adr/0015-ui-awareness.md)、[ADR-0016](docs/adr/0016-controlled-page-actions.md)，ARCHITECTURE 3.10）。模型看到的界面信息只有三种：工作台视线、页面声明的状态和概况、`read_page` 的语义摘要。不要把原始 DOM、HTML、截图交给模型。模型操作页面只有两条路：页面注册的语义工具，和 `operate_page`——后者只能操作接入方标注过的控件，模型给的控件名只用来在已标注的控件里精确查找，不要让它被当作选择器、XPath、坐标或脚本，不要加“整页放开”的开关，不要让它成为写业务数据的入口（界面工具仍只有 `view` / `read`，约束 4；`operate_page` 固定 `view`）。`read_page`、`operate_page` 都是普通界面工具，照常走网关和清单白名单。界面状态是运行时环境：只存在桥接中心的内存里，不落盘、不进事件流；工作台报来的 ID 先核对属于当前对话再进提示词。给模型的界面上下文只有 `ui_context.build()` 一份实现，提示词和 `/api/ui-context` 共用，不要在别处另拼。
 
 ## 常见改动怎么做
 
@@ -70,6 +72,7 @@ cd web && npm ci && npm run typecheck      # 前端类型检查；npm run build 
 | 新增 / 改视图组件、视图规范的规则 | 按 VIEW_SPEC 第 9 节：`docs/VIEW_SPEC.md`（规则编号 V…）+ `agent/viewspec.py`（模型、给模型的扁平 schema、求值）+ `web/src/api.ts` 类型与 `web/src/components/view/`（渲染）+ `tests/test_viewspec.py`；改变已有字段含义时升 `spec_version`；重建 `web/dist` |
 | 改行筛选 / 聚合语义 | `agent/results.py`（`filter_rows`、`aggregate`、`group_aggregate`，视图求值和 `/api/results` 行查询共用，不要在前端另写一份）+ VIEW_SPEC 第 3 节 |
 | 改桥接 SDK / 桥接协议 | `sdk/agent-bridge.js`（纯 JS，无需构建）+ `providers/bridge_provider.py`；参考实现是 `systems/fleet/static/map.html` 末尾；同步 ARCHITECTURE 3.4 与 INTEGRATION_RULES 第 5 节 |
+| 改界面感知与页面操作（给模型的界面上下文、工作台视线、页面快照、`operate_page`） | 上下文怎么拼、怎么写成提示词：`agent/ui_context.py`；工作台上报的字段：`web/src/App.tsx` 的 `sight` + `ui_context.WorkbenchState` + ARCHITECTURE 3.5 的客户端消息表；页面概况和快照：`sdk/agent-bridge.js`（`pageInfo`、`snapshotPage`）+ INTEGRATION_RULES R5.9 / R5.10；页面操作的动作与拒绝规则：同一文件的 `collectControls`、`performStep` + R5.12（新增动作或放宽拒绝规则前先看 ADR-0016 的“明确不做”）；`tests/test_ui_context.py`；SDK 没有自动化测试，改完在浏览器里核对（工作台的“Agent 看到的界面”） |
 | 新增 / 改 REST 或 WS 接口 | `agent/server.py`；前端调用在 `web/src/api.ts`、`web/src/socket.ts`；同步 ARCHITECTURE 第 1 节和 3.5 节 |
 | 换模型接口 | `llm.py`，只需满足 `complete(messages, tools, on_delta=None)`；换了模型或改了提示词后跑 `python -m agent.evaluate`，结果记进开发日志 |
 | 改样例数据或场景剧本 | `systems/_sample_data.py`、`systems/*/playbooks.yaml`；README“验证清单”里的数字和 `tests/test_scenarios.py` 依赖它们，一并核对 |

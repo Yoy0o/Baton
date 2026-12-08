@@ -13,13 +13,16 @@
   html, body { margin: 0; height: 100%; }
   body { font: 13px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
   .app { display: grid; grid-template-rows: 44px 1fr 28px; grid-template-columns: 210px 1fr; height: 100%; }
-  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 12px; background: var(--brand); color: #fff; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 12px; background: var(--brand); color: #fff; }
   header .title { font-weight: 600; letter-spacing: .5px; }
   header .tag { font-size: 11px; opacity: .8; border: 1px solid rgba(255,255,255,.45); border-radius: 3px; padding: 0 5px; }
   header label { font-size: 12px; opacity: .9; }
   header select { font: inherit; padding: 1px 4px; border-radius: 3px; border: 0; }
+  header .title, header label, header button { white-space: nowrap; flex: none; }
+  header input[type=search] { font: inherit; padding: 1px 6px; border-radius: 3px; border: 0; width: 96px; }
+  header button { font: inherit; padding: 1px 9px; border-radius: 3px; border: 0; cursor: pointer; background: #fff; color: var(--brand); }
   header .spacer { flex: 1; }
-  .badge { font-size: 12px; padding: 2px 9px; border-radius: 10px; background: rgba(255,255,255,.16); white-space: nowrap; }
+  .badge { font-size: 12px; padding: 2px 9px; border-radius: 10px; background: rgba(255,255,255,.16); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .badge.ok { background: #1f7a48; }
   .badge.warn { background: #8a5a00; }
   aside { background: var(--panel); border-right: 1px solid var(--line); padding: 8px 12px; overflow: auto; }
@@ -39,6 +42,8 @@
   .tools button { width: 30px; height: 30px; border: 1px solid var(--line); background: #fff; border-radius: 4px; cursor: pointer; font-size: 15px; color: var(--ink); }
   .toast { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); background: rgba(19,49,73,.94); color: #fff; padding: 6px 12px; border-radius: 4px; font-size: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 80%; }
   .toast.show { opacity: 1; }
+  .hit { font-size: 12px; padding: 1px 0; }
+  @media (max-width: 760px) { header .tag { display: none; } header { gap: 8px; } }
   @media (max-width: 640px) { .app { grid-template-columns: 1fr; } aside { display: none; } }
 </style>
 </head>
@@ -49,6 +54,10 @@
     <label>区域
       <select id="region"><option value="east-china">华东</option><option value="north-china">华北</option></select>
     </label>
+    <label>搜索司机
+      <input id="driverSearch" type="search" placeholder="姓名或 ID" autocomplete="off">
+    </label>
+    <button id="driverSearchBtn" type="button">查询</button>
     <span class="spacer"></span>
     <span id="agentBadge" class="badge">独立运行</span>
   </header>
@@ -59,6 +68,8 @@
     <div id="legend" class="muted">—</div>
     <h3>选中</h3>
     <div id="selection" class="muted">点击地图上的司机可选中</div>
+    <h3>搜索结果</h3>
+    <div id="searchResults" class="muted">在上方输入姓名或司机 ID 后查询</div>
   </aside>
   <main>
     <svg id="map" xmlns="http://www.w3.org/2000/svg" aria-label="车队地图"></svg>
@@ -88,7 +99,7 @@ const mapApp = (() => {
     'north-china': { name: '华北', center: [116.45, 39.92], span: 0.6,
       areas: [['朝阳', 116.48, 39.92], ['海淀', 116.30, 39.96], ['丰台', 116.29, 39.86], ['通州', 116.66, 39.91]] },
   };
-  const state = { region: 'east-china', drivers: [], layers: [], selection: new Set(), track: null, cx: 0, cy: 0, scale: 1 };
+  const state = { region: 'east-china', drivers: [], layers: [], selection: new Set(), track: null, search: { keyword: '', hits: [] }, cx: 0, cy: 0, scale: 1 };
   const listeners = [];
   let layerSeq = 0;
 
@@ -132,6 +143,8 @@ const mapApp = (() => {
       const c = el('circle', { cx: px(d.lng), cy: py(d.lat), r: (sel ? 5.5 : 3.5) * u, fill: sel ? '#133149' : '#9aa5b1', stroke: '#fff', 'stroke-width': u, 'data-id': d.driver_id, style: 'cursor:pointer' }, base);
       const t = el('title', {}, c); t.textContent = `${d.driver_id} ${d.name}（${d.home_area}）`;
     }
+    // 搜索命中的司机：外圈标出
+    for (const d of state.search.hits) el('circle', { cx: px(d.lng), cy: py(d.lat), r: 8 * u, fill: 'none', stroke: '#f47230', 'stroke-width': 2 * u, 'pointer-events': 'none' }, base);
     // 临时图层（Agent 推送的结果等）
     for (const layer of state.layers) {
       if (!layer.visible) continue;
@@ -182,7 +195,30 @@ const mapApp = (() => {
       : '—';
     const sel = document.getElementById('selection');
     sel.textContent = state.selection.size ? [...state.selection].join('、') : '点击地图上的司机可选中';
-    document.getElementById('stat').textContent = `临时图层 ${state.layers.length} 个 · 选中 ${state.selection.size} 人`;
+    const { keyword, hits } = state.search;
+    const found = document.getElementById('searchResults');
+    if (!keyword) found.textContent = '在上方输入姓名或司机 ID 后查询';
+    else if (!hits.length) found.textContent = `${REGIONS[state.region].name}区域没有匹配“${keyword}”的司机`;
+    else {
+      found.innerHTML = '';
+      const head = document.createElement('div'); head.textContent = `“${keyword}”匹配 ${hits.length} 名司机`; found.appendChild(head);
+      for (const d of hits.slice(0, 12)) { const row = document.createElement('div'); row.className = 'hit'; row.textContent = `${d.driver_id} ${d.name}（${d.home_area}）`; found.appendChild(row); }
+      if (hits.length > 12) { const more = document.createElement('div'); more.textContent = `还有 ${hits.length - 12} 名`; found.appendChild(more); }
+    }
+    document.getElementById('stat').textContent = `临时图层 ${state.layers.length} 个 · 选中 ${state.selection.size} 人` + (keyword ? ` · 搜索“${keyword}”匹配 ${hits.length} 人` : '');
+  }
+
+  // 按姓名或司机 ID 搜索当前区域的司机：命中的在地图上标出、在左侧列出；关键词为空即清除
+  function matchDrivers() {
+    const kw = state.search.keyword.toLowerCase();
+    state.search.hits = kw ? state.drivers.filter(d => d.region === state.region && (d.driver_id.toLowerCase().includes(kw) || d.name.toLowerCase().includes(kw))) : [];
+  }
+  function searchDrivers(keyword) {
+    state.search.keyword = String(keyword || '').trim().slice(0, 40);
+    document.getElementById('driverSearch').value = state.search.keyword;
+    matchDrivers();
+    render(); emitChange();
+    return state.search.hits;
   }
 
   function setView(cx, cy, scale) { state.cx = cx; state.cy = cy; state.scale = Math.min(Math.max(scale, 50), 200000); render(); emitChange(); }
@@ -211,6 +247,7 @@ const mapApp = (() => {
 
   function setRegion(code, fit = true) {
     state.region = code;
+    matchDrivers();   // 搜索只看当前区域
     document.getElementById('region').value = code;
     if (fit) { const r = REGIONS[code]; fitBounds([r.center[0] - r.span / 2, r.center[1] - r.span / 2.6, r.center[0] + r.span / 2, r.center[1] + r.span / 2.6]); }
     else { render(); emitChange(); }
@@ -240,7 +277,7 @@ const mapApp = (() => {
   function focusDriver(id) {
     const d = state.drivers.find(x => x.driver_id === id);
     if (!d) return null;
-    if (d.region !== state.region) state.region = d.region, document.getElementById('region').value = d.region;
+    if (d.region !== state.region) state.region = d.region, document.getElementById('region').value = d.region, matchDrivers();
     state.selection = new Set([id]);
     setView(px(d.lng), py(d.lat), Math.max(state.scale, 6000));
     toast(`已定位：${d.driver_id} ${d.name}`);
@@ -253,7 +290,7 @@ const mapApp = (() => {
     const data = await resp.json();
     const pts = data.points;
     const d = state.drivers.find(x => x.driver_id === id);
-    if (d && d.region !== state.region) state.region = d.region, document.getElementById('region').value = d.region;
+    if (d && d.region !== state.region) state.region = d.region, document.getElementById('region').value = d.region, matchDrivers();
     state.track = { id, points: pts, shown: 1 };
     fitBounds(boundsOf(pts.map(p => ({ geometry: { type: 'Point', coordinates: [p.lng, p.lat] } }))), 60);
     let dist = 0;
@@ -310,6 +347,8 @@ const mapApp = (() => {
   document.getElementById('zoomOut').onclick = () => setView(state.cx, state.cy, state.scale / 1.4);
   document.getElementById('zoomFit').onclick = () => setRegion(state.region);
   document.getElementById('region').onchange = (e) => setRegion(e.target.value);
+  document.getElementById('driverSearchBtn').onclick = () => searchDrivers(document.getElementById('driverSearch').value);
+  document.getElementById('driverSearch').onkeydown = (e) => { if (e.key === 'Enter') searchDrivers(e.target.value); };
   window.addEventListener('resize', () => { if (pendingFit && visible()) fitBounds(...pendingFit); else render(); });
 
   async function init() {
@@ -323,6 +362,7 @@ const mapApp = (() => {
     get region() { return state.region; },
     addTempLayer, removeLayer, clearTempLayers, fitBounds, focusDriver, playTrack, getBounds, toast,
     getSelection: () => [...state.selection],
+    getSearch: () => ({ keyword: state.search.keyword, hits: state.search.hits.map(d => ({ driver_id: d.driver_id, name: d.name })) }),
     listLayers: () => state.layers.map(l => ({ id: l.id, name: l.name, count: l.features.length, colorBy: l.colorBy })),
     onViewChange: (fn) => listeners.push(fn),
   };
@@ -333,7 +373,7 @@ const mapApp = (() => {
   接入 Agent：以下是为接入新增的全部代码。系统原有代码与后端接口均未改动。
   - 只有带 ?agent=<Agent 地址> 打开（如被工作台内嵌）时才加载桥接 SDK；
   - 注册的工具名必须在 systems/fleet/manifest.yaml 的 ui_bridge.tools 中声明；
-  - 每个工具只调用上面 mapApp 的已有方法。
+  - 每个工具只调用上面 mapApp 的已有方法；页面操作（enablePageActions）只列出允许 Agent 操作的已有控件。
 ===================================================================== -->
 <script>
 (function () {
@@ -421,8 +461,39 @@ const mapApp = (() => {
       map_bbox: mapApp.getBounds().map(v => +v.toFixed(4)),
       selected_driver_ids: mapApp.getSelection().slice(0, 50),
       layers: mapApp.listLayers().map(l => l.name),
+      search: (s => s.keyword ? { keyword: s.keyword, matched: s.hits.length, driver_ids: s.hits.slice(0, 20).map(d => d.driver_id) } : null)(mapApp.getSearch()),
     }));
     mapApp.onViewChange(() => bridge.notifyViewChanged());
+
+    // 页面快照：Agent 按需调用 fleet__read_page，读左侧的图层、图例、选中列表和顶部的控件（SDK 从页面提炼，不是原始 DOM）。
+    // 地图本身画在 SVG 里，读不出业务含义——范围、选中、图层靠上面声明的界面状态。
+    bridge.enablePageSnapshot({
+      summary: () => {
+        const layers = mapApp.listLayers();
+        return `车队地图当前显示${document.getElementById('region').selectedOptions[0].text}区域，` +
+          (layers.length ? `叠加了 ${layers.length} 个临时图层（${layers.map(l => `${l.name} ${l.count} 个点`).join('、')}）` : '没有叠加临时图层') +
+          `，选中 ${mapApp.getSelection().length} 名司机`;
+      },
+    });
+
+    // 页面操作：允许 Agent 按名字操作下面这几个控件（fleet__operate_page），都只改变地图的展示。
+    // 这里用选择器指定，页面模板不用改；也可以在元素上写 data-agent-action="控件名"。没列出的元素 Agent 不能操作。
+    bridge.enablePageActions({
+      controls: [
+        { name: '区域', selector: '#region' },
+        { name: '搜索司机', selector: '#driverSearch' },
+        { name: '查询', selector: '#driverSearchBtn' },
+        { name: '当前区域全图', selector: '#zoomFit' },
+      ],
+      summary: (steps) => {
+        const s = mapApp.getSearch();
+        const region = document.getElementById('region').selectedOptions[0].text;
+        if (!steps.some(x => /搜索司机|查询/.test(x.control)) || !s.keyword) return '';
+        return s.hits.length
+          ? `已在车队地图（${region}）搜索“${s.keyword}”，匹配 ${s.hits.length} 名司机：` + s.hits.slice(0, 5).map(d => `${d.driver_id} ${d.name}`).join('、') + (s.hits.length > 5 ? ' 等' : '')
+          : `已在车队地图（${region}）搜索“${s.keyword}”，没有匹配的司机`;
+      },
+    });
   }
 })();
 </script>

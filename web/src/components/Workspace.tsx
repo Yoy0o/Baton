@@ -4,6 +4,7 @@ import { memo, useMemo, type CSSProperties } from 'react';
 import type { SystemInfo } from '../api';
 import type { ViewInfo } from '../store';
 import { bridgeTools, useWorkbench, type OpenResultArgs } from '../context';
+import { AgentSight } from './AgentSight';
 import { AuditPanel } from './AuditPanel';
 import { ResultsPanel, type ResultListItem } from './ResultsPanel';
 import { ToolsPanel } from './ToolsPanel';
@@ -105,6 +106,7 @@ export function Workspace(props: WorkspaceProps) {
                 />
               </Tooltip>
             )}
+            <AgentSight />
             <Tooltip title="收起工作区">
               <Button type="text" size="small" icon={<CloseOutlined />} onClick={onClose} aria-label="收起工作区" />
             </Tooltip>

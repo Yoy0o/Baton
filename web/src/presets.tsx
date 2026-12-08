@@ -4,8 +4,10 @@ import {
   CarOutlined,
   DashboardOutlined,
   EnvironmentOutlined,
+  EyeOutlined,
   NodeIndexOutlined,
   QuestionCircleOutlined,
+  SearchOutlined,
   SwapOutlined,
   SyncOutlined,
   TeamOutlined,
@@ -34,6 +36,8 @@ const ICONS: Record<string, ReactNode> = {
   sync: <SyncOutlined />,
   dashboard: <DashboardOutlined />,
   'bar-chart': <BarChartOutlined />,
+  eye: <EyeOutlined />,
+  search: <SearchOutlined />,
 };
 
 const HELP_PRESET: TaskPreset = {

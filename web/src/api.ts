@@ -39,6 +39,38 @@ export interface BridgeConn {
 
 export type Bridges = Record<string, BridgeConn[]>;
 
+/** 工作台视线（ADR-0015）：工作台经 workbench_state 消息上报的“用户在看什么”。 */
+export interface WorkbenchSight {
+  workspace_open: boolean;
+  /** sys:<系统> | views | results | tools | audit */
+  tab: string;
+  conversation_id: string | null;
+  result_id: string | null;
+  view_id: string | null;
+}
+
+/** 界面上下文（GET /api/ui-context）：模型每一步看到的界面——工作台视线 + 各系统页面的概况与状态。 */
+export interface UiContext {
+  focus: (Omit<WorkbenchSight, 'conversation_id'> & { tab_title: string; system: string | null; view_title: string | null; updated_at: number }) | null;
+  pages: Record<
+    string,
+    {
+      title: string;
+      /** 页面是否内嵌在本窗口；否则是同一用户在别处打开的页面 */
+      in_window: boolean;
+      visible: boolean | null;
+      /** controls：接入方允许 Agent 操作的控件（接入规则 R5.12），Agent 只能按名字操作它们 */
+      page: { title?: string; path?: string; visible?: boolean; controls?: { name: string; kind: string }[] };
+      state: Row;
+      rev: number;
+      updated_at: number;
+      tools: string[];
+    }
+  >;
+  /** 写进系统提示词的原文 */
+  prompt: { focus: string; pages: string };
+}
+
 /** 常用任务：来自各系统场景剧本中可单独发起的意图（GET /api/config 的 presets）。 */
 export interface TaskPresetInfo {
   id: string;
@@ -282,6 +314,10 @@ export const api = {
     if (q.limit) params.set('limit', String(q.limit));
     return request<RowsPage>(`/api/results/${encodeURIComponent(id)}?${params}`);
   },
+  uiContext: (clientId: string, conversationId: string | null) =>
+    request<UiContext>(
+      `/api/ui-context?client=${encodeURIComponent(clientId)}${conversationId ? `&conversation_id=${encodeURIComponent(conversationId)}` : ''}`,
+    ),
   uiAction: (clientId: string, conversationId: string | null, tool: string, args: Row) =>
     request<{ ok: boolean; summary?: string; message?: string; fix_hint?: string }>('/api/ui-actions', {
       method: 'POST',

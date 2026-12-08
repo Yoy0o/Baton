@@ -1,4 +1,4 @@
-# 场景剧本：车队追踪地图台（挂车停留地图与看板、轨迹回放、定位司机）
+# 场景剧本：车队追踪地图台（挂车停留地图与看板、轨迹回放、定位司机、地图页面现状、在地图上搜索司机）
 # 字段与规则见 docs/INTEGRATION_RULES.md 第 11 节。
 version: 1
 
@@ -130,3 +130,55 @@ intents:
         on_error: 定位失败：{error}
     answer: "{locate.summary}"
     suggestions: ["回放司机 {driver} 今天的轨迹"]
+
+  - id: map_overview
+    title: 地图页面现状
+    icon: eye
+    description: 读取车队地图页面此刻显示的内容：当前区域、叠加的图层、选中的司机
+    examples:
+      - 车队地图上现在显示了什么
+    priority: 40
+    match:
+      all: ["re:地图|页面|界面"]
+      any: ["re:现在.*(显示|有)", 显示了什么, 显示了哪些, 有哪些图层, 选中了谁, 选中了哪些]
+      none: [停留, 挂车, 轨迹, 回放, 分组, 分成]
+    requires:
+      - tool: fleet__read_page
+        message: 车队地图未打开。读取页面内容需要地图页面已接入，请先在右侧工作区打开“车队地图”，状态显示已接入后再试。
+    steps:
+      # 页面快照（R5.10）：SDK 把页面上可见的内容提炼成摘要，summary 是地图页面自己给的一句话
+      - id: page
+        call: fleet__read_page
+        on_error: 读取页面失败：{error}
+    answer: "{page.summary}。"
+    suggestions: ["{examples.stops}", "{examples.locate}"]
+
+  - id: map_search
+    title: 地图搜索司机
+    icon: search
+    description: 在车队地图的搜索框里输入姓名或司机 ID 并查询，命中的司机在地图上标出
+    examples:
+      - 在车队地图上搜索姓王的司机
+    priority: 45
+    match:
+      slots: [keyword]
+      all: ["re:地图|页面"]
+      any: [搜索, 搜一下, 查找]
+      none: [停留, 挂车, 轨迹, 回放]
+    slots:
+      # 取“搜索”后面的姓名或 ID：“搜索张伟”“搜索姓张的司机”“搜索司机 D0012”
+      keyword: {type: pattern, pattern: "(?:搜索|搜一下|查找)\\s*(?:司机)?\\s*姓?\\s*[“\"]?([A-Za-z0-9\u4e00-\u9fa5]+?)(?=的司机|司机|[”\"，。,.\\s]|$)", group: 1, description: 姓名或司机 ID 的一部分}
+    requires:
+      - tool: fleet__operate_page
+        message: 车队地图未打开。在页面上搜索需要地图页面已接入，请先在右侧工作区打开“车队地图”，状态显示已接入后再试。
+    steps:
+      # 页面操作（R5.12）：只能操作地图页面列出的控件，按名字引用；这两步等于用户在搜索框里输入后点“查询”
+      - id: op
+        call: fleet__operate_page
+        args:
+          steps:
+            - {control: 搜索司机, action: fill, value: "{keyword}"}
+            - {control: 查询, action: click}
+        on_error: 在地图页面上搜索失败：{error}
+    answer: "{op.summary}。"
+    suggestions: ["{examples.locate}", "{examples.map_overview}"]

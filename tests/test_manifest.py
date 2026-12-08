@@ -71,6 +71,7 @@ def test_env_expansion(tmp_path, monkeypatch):
         ("crs: EPSG:3857", "R7.1"),
         ("color: red", "RRGGBB"),
         ("ui_bridge: {enabled: true}", "R5.2"),
+        ("ui_bridge: {enabled: true, tools: [{tool: operate_page, risk: read}]}", "R5.12"),
         ("auth: {mode: token_exchange}", "R8.1"),
         ("fields: {duration_min: {label: 停留时长, unit: 分钟每次每台挂车累计}}", "R6.3"),
         ("fields: {duration_min: {unit: 分钟}}", "R6.3"),

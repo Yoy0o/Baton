@@ -29,7 +29,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from . import __version__, viewspec
+from . import __version__, ui_context, viewspec
 from .audit import AuditLog
 from .config import ROOT, Settings
 from .contracts import ToolError, for_model
@@ -307,6 +307,18 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         """视图规范的机器可读版本：Agent 编排界面时能用的组件、聚合、上限和参数 schema（docs/VIEW_SPEC.md）。"""
         return viewspec.catalog()
 
+    @app.get("/api/ui-context")
+    async def get_ui_context(client: str = Query("", max_length=64), conversation_id: str = Query("", max_length=64)) -> dict[str, Any]:
+        """界面上下文（ADR-0015）：某个工作台窗口此刻“Agent 看到的界面”——工作台视线、各系统页面的概况与状态，
+        以及写进系统提示词的原文。只读；工作台用它展示，接入方用它核对自己声明的界面状态。"""
+        conv = platform.conversations.get(conversation_id, user) if conversation_id else None
+        return ui_context.build(
+            platform.hub, platform.gateway.manifests, client_id=client, user=user,
+            session_id=conv.id if conv else "",
+            results=[r.id for r in platform.store.list_for_session(conv.id)] if conv else [],
+            views=viewspec.views_in(conv.events) if conv else [],
+        )
+
     @app.get("/api/audit")
     async def audit(limit: int = Query(100, ge=1, le=500), conversation_id: str = Query("", max_length=64)) -> dict[str, Any]:
         entries = platform.audit.tail(500)
@@ -397,6 +409,7 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
             if platform.clients.get(client_id) is ws:
                 platform.clients.pop(client_id, None)
                 platform._send_locks.pop(client_id, None)
+                platform.hub.drop_workbench(client_id)  # 窗口不在了，它上报的视线不再成立
 
     async def _notify(client_id: str, conversation_id: str | None, message: str) -> None:
         await platform.send(client_id, {"type": "error", "conversation_id": conversation_id, "message": message})
@@ -406,6 +419,9 @@ def create_app(settings: Settings | None = None, transport: httpx.AsyncBaseTrans
         cid = msg.get("conversation_id")
         if kind == "ping":
             await platform.send(client_id, {"type": "pong"})
+            return
+        if kind == "workbench_state":  # 工作台视线（ADR-0015）：只记在内存里，不属于任何对话
+            platform.hub.set_workbench_state(client_id, msg.get("state"))
             return
         if kind == "user_message":
             text = str(msg.get("text") or "").strip()[:_TEXT_LIMIT]
